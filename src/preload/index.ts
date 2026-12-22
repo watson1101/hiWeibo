@@ -1,3 +1,10 @@
+/**
+ * 预加载脚本：把主进程能力以 window.api 的形式暴露给渲染层
+ *
+ * 安全约束：渲染进程开着 contextIsolation 且没有 nodeIntegration，
+ * 它拿不到 ipcRenderer，只能通过这里显式暴露的方法调用主进程。
+ * 每个方法都只是薄薄一层转发，不在这里做业务判断。
+ */
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
   AppSettings,
@@ -11,23 +18,40 @@ import type {
 } from '../shared/types'
 
 const api = {
+  // ---- 设置 ----
   getSettings: (): Promise<AppSettings> => ipcRenderer.invoke('settings:get'),
   saveSettings: (patch: Partial<AppSettings>): Promise<AppSettings> =>
     ipcRenderer.invoke('settings:save', patch),
+
+  // ---- 登录态 ----
   getLoginState: (): Promise<LoginState> => ipcRenderer.invoke('auth:status'),
   loginWithQr: (): Promise<LoginState> => ipcRenderer.invoke('auth:login'),
   loginWithCookie: (raw: string): Promise<LoginState> => ipcRenderer.invoke('auth:cookie', raw),
   logout: (): Promise<LoginState> => ipcRenderer.invoke('auth:logout'),
+
+  // ---- 微博 ----
   searchUsers: (keyword: string): Promise<UserSearchItem[]> =>
     ipcRenderer.invoke('weibo:searchUsers', keyword),
+
+  // ---- 数据库 ----
   testDb: (cfg: DbConfig): Promise<DbTestResult> => ipcRenderer.invoke('db:test', cfg),
   initDb: (cfg: DbConfig): Promise<DbTestResult> => ipcRenderer.invoke('db:init', cfg),
+
+  // ---- 系统 ----
   selectDir: (defaultPath?: string): Promise<string | null> =>
     ipcRenderer.invoke('dialog:selectDir', defaultPath),
+
+  // ---- 任务 ----
   startTask: (cfg: TaskConfig): Promise<StartTaskResult> => ipcRenderer.invoke('task:start', cfg),
   stopTask: (taskId: string): Promise<void> => ipcRenderer.invoke('task:stop', taskId),
+
   openPath: (path: string): Promise<void> => ipcRenderer.invoke('shell:openPath', path),
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('app:openExternal', url),
+
+  /**
+   * 订阅任务事件。
+   * 返回取消订阅函数：组件卸载时必须调用，否则热更新或重复挂载会导致同一个事件被处理多次。
+   */
   onTaskEvent: (cb: (event: TaskEvent) => void): (() => void) => {
     const handler = (_event: Electron.IpcRendererEvent, payload: TaskEvent): void => cb(payload)
     ipcRenderer.on('task:event', handler)

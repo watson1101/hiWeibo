@@ -1,16 +1,31 @@
+/**
+ * 微博接口解析层
+ *
+ * 职责：把微博返回的 JSON / HTML 转成程序内部结构，不负责发请求的重试与限速（那是 http.ts 的事）。
+ *
+ * 三个容易踩的坑，都在这里集中处理：
+ * 1. 图片有新旧两套结构：移动端是 pics[]，桌面版是 pic_ids[] + pic_infos{}，必须都支持
+ * 2. 视频地址有多个档位且带时效签名，要按优先级挑一个能用的
+ * 3. 转发微博的媒体在 retweeted_status 里，自身为空的要回落到被转发内容
+ */
 import { fetchJson, fetchText } from './http'
 import type { UserSearchItem } from '../../shared/types'
 
+/** 微博返回结构的原始形态：字段多变且不保证存在，统一按 any 处理 */
 type Raw = Record<string, any>
 
 export interface WeiboImage {
+  /** 已升级为原图规格的地址 */
   url: string
+  /** 图片 ID，可用于去重与排查 */
   pid?: string
 }
 
 export interface WeiboVideo {
+  /** 视频原片地址，部分内容只有封面没有原片 */
   url?: string
   cover?: string
+  /** 时长（秒） */
   duration?: number
 }
 
@@ -93,6 +108,10 @@ export function parseWeiboDate(input: string): Date {
   return new Date(utc - offsetMinutes * 60000)
 }
 
+/**
+ * 去掉 HTML 标签并还原常见实体。
+ * 微博正文常带 <a> 话题链接和 <br>，入库前统一转成纯文本。
+ */
 export function stripHtml(html: string): string {
   return String(html ?? '')
     .replace(/<br\s*\/?>/gi, '\n')
@@ -116,6 +135,7 @@ export function upgradeImageUrl(url: string): string {
   return raw
 }
 
+/** 从 URL 路径推断扩展名，只接受媒体类后缀，其它一律用兜底值 */
 export function guessExtension(url: string, fallback = 'jpg'): string {
   try {
     const pathname = new URL(url).pathname
@@ -130,6 +150,11 @@ export function guessExtension(url: string, fallback = 'jpg'): string {
   return fallback
 }
 
+/**
+ * 从用户输入里提取 UID。
+ * 支持纯数字、weibo.com/u/{uid}、weibo.com/{uid}、m.weibo.cn/u/{uid}、?uid={uid} 等形态，
+ * 全部不匹配时返回 null，由调用方给出「请输入 UID 或主页链接」的提示。
+ */
 export function extractUid(input: string): string | null {
   const text = String(input ?? '').trim()
   if (/^\d{5,20}$/.test(text)) return text
@@ -148,6 +173,14 @@ export function extractUid(input: string): string | null {
   return null
 }
 
+/**
+ * 统一封装 web 端 ajax 接口。
+ *
+ * 关键是把各种失败形态归一：
+ * - 网络层报错里出现「请登录 / 403 / passport」→ 标记 needLogin，界面据此引导去登录
+ * - 业务层 ok !== 1 → 用接口给的 message 作为错误信息，并根据关键字判断是否属于风控/登录问题
+ * 这样上层只需要判断 error.needLogin，不需要理解微博的各种错误码。
+ */
 async function apiGet(path: string, timeoutMs = 20000): Promise<Raw> {
   const url = path.startsWith('http') ? path : `https://weibo.com${path}`
 
@@ -169,6 +202,7 @@ async function apiGet(path: string, timeoutMs = 20000): Promise<Raw> {
   return data
 }
 
+/** 把用户输入（UID 或主页链接）解析成确定的目标博主，顺带把昵称取回来 */
 export async function resolveTarget(input: string): Promise<ResolvedTarget> {
   const uid = extractUid(input)
   if (!uid) {
@@ -180,6 +214,7 @@ export async function resolveTarget(input: string): Promise<ResolvedTarget> {
   return { uid, screenName: profile.screenName, profile }
 }
 
+/** 读取博主资料。用户不存在 / 已注销 / 被限制访问时接口不给 user 字段，据此报错 */
 export async function fetchProfile(uid: string): Promise<WeiboProfile> {
   const data = await apiGet(`/ajax/profile/info?uid=${uid}`)
   const user = data.data?.user as Raw | undefined
@@ -197,6 +232,14 @@ export async function fetchProfile(uid: string): Promise<WeiboProfile> {
   }
 }
 
+/**
+ * 从一条微博里解析图片与视频。
+ *
+ * 图片两套结构都要读（历史 bug 就出在只读了 pics[]，导致桌面版接口一张图都拿不到）：
+ * - 移动端：mblog.pics[]，每项有 large / largest / url
+ * - 桌面版：mblog.pic_ids[] 给顺序，mblog.pic_infos{pid} 给地址
+ * 用 seen 集合去重，因为两套结构可能同时存在同一张图。
+ */
 function parseMedia(mblog: Raw): { images: WeiboImage[]; video?: WeiboVideo } {
   const images: WeiboImage[] = []
   const seen = new Set<string>()
@@ -230,10 +273,12 @@ function parseMedia(mblog: Raw): { images: WeiboImage[]; video?: WeiboVideo } {
     }
   }
 
+  // 视频：只有 page_info.type 为 video 或带 media_info 才是视频微博
   const pageInfo = mblog.page_info as Raw | undefined
   let video: WeiboVideo | undefined
   if (pageInfo && (pageInfo.type === 'video' || pageInfo.media_info)) {
     const media = (pageInfo.media_info ?? {}) as Raw
+    // 按清晰度从高到低挑，第一个可用的即目标；排序依据是微博实际下发字段
     const candidates = [
       media.mp4_1080p_mp4,
       media.mp4_720p_mp4,
@@ -257,6 +302,12 @@ function parseMedia(mblog: Raw): { images: WeiboImage[]; video?: WeiboVideo } {
   return { images, video }
 }
 
+/**
+ * 把一条原始微博转成内部结构，解析失败（缺 idstr）时返回 null 由上层过滤。
+ *
+ * 转发逻辑：自身没有媒体时才回落到 retweeted_status，
+ * 因为「我的转发+评论」这类内容自己的图其实是配图，不应该被原微博覆盖。
+ */
 function parseMblog(mblog: Raw): WeiboPost | null {
   const postId = String(mblog.idstr ?? mblog.id ?? '')
   if (!postId) return null
@@ -299,6 +350,11 @@ export interface StatusPage {
   total?: number
 }
 
+/**
+ * 拉取某一页微博列表。
+ * feature=0 表示「原创+转发全部」，close_comment=0 保持默认评论设置，与网页端请求一致。
+ * total 只有第一页才有意义，用于估算翻页上限。
+ */
 export async function fetchStatuses(uid: string, page: number): Promise<StatusPage> {
   const data = await apiGet(
     `/ajax/statuses/mymblog?uid=${uid}&page=${page}&feature=0&since_id=&close_comment=0`
@@ -310,6 +366,10 @@ export async function fetchStatuses(uid: string, page: number): Promise<StatusPa
   return { posts, total: Number.isFinite(total) ? total : undefined }
 }
 
+/**
+ * 取长文正文（isLongText 为 true 的微博，列表接口只给截断后的 text）。
+ * 失败返回空串而不是抛错：正文缺失不应让整条微博抓取失败，媒体才是主要目标。
+ */
 export async function fetchLongText(postId: string): Promise<string> {
   try {
     const data = await apiGet(`/ajax/statuses/longtext?id=${postId}`)
@@ -322,6 +382,7 @@ export async function fetchLongText(postId: string): Promise<string> {
 
 /* ---------------- 按昵称搜索博主 ---------------- */
 
+/** 补全协议头：接口里常给 //wx1.sinaimg.cn/... 这种省略协议的形式 */
 function normalizeUrl(input: unknown): string {
   const raw = String(input ?? '').trim()
   if (!raw) return ''
@@ -343,6 +404,10 @@ function parseCount(value: unknown): number {
   return Math.round(n)
 }
 
+/**
+ * 把搜索结果里的 user 对象转成界面用的候选条目。
+ * UID 不合法直接丢弃；粉丝数接口可能给数字也可能给「1.2万」这种字符串，两种都处理。
+ */
 function toSearchItem(user: Raw): UserSearchItem | null {
   const uid = String(user.id ?? user.idstr ?? '')
   if (!/^\d{5,20}$/.test(uid)) return null

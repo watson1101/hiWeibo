@@ -1,3 +1,10 @@
+/**
+ * 微博登录弹窗
+ *
+ * 两条路：内置窗口扫码/账号登录，或直接粘贴浏览器 Cookie。
+ * 真正的会话读写都在主进程（src/main/crawler/auth.ts），这里只负责触发与展示结果，
+ * 拿到新的 LoginState 后通过 onChanged 回传给 App 更新顶栏状态灯。
+ */
 import { useState } from 'react'
 import type { LoginState } from '../../../shared/types'
 
@@ -10,6 +17,7 @@ export function LoginDialog({
   onClose: () => void
   onChanged: (state: LoginState) => void
 }) {
+  // 用具体值而不是 boolean，好在按钮上分别显示「等待登录中…」「验证中…」
   const [busy, setBusy] = useState<'qr' | 'cookie' | 'logout' | null>(null)
   const [cookieText, setCookieText] = useState('')
   const [message, setMessage] = useState(
@@ -19,6 +27,7 @@ export function LoginDialog({
   )
   const [ok, setOk] = useState(current.loggedIn)
 
+  /** 打开内置浏览器窗口，等用户扫码；主进程最多等 5 分钟 */
   const handleQr = async (): Promise<void> => {
     setBusy('qr')
     setMessage('已打开登录窗口，请在新窗口里扫码或登录，成功后会自动关闭…')
@@ -39,6 +48,7 @@ export function LoginDialog({
     }
   }
 
+  /** 粘贴 Cookie 登录：主进程会按第一个 '=' 切分、写入两个域后复核一次才返回成功 */
   const handleCookie = async (): Promise<void> => {
     if (!cookieText.trim()) {
       setMessage('请先粘贴 Cookie')
@@ -65,6 +75,7 @@ export function LoginDialog({
     }
   }
 
+  /** 退出：只清 Cookie，不动配置文件和已下载的文件 */
   const handleLogout = async (): Promise<void> => {
     setBusy('logout')
     try {

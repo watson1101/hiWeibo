@@ -1,19 +1,38 @@
+/**
+ * 登录态管理
+ *
+ * 微博已关闭免登录的内容接口（游客态一律 432 / ok:-100 / 403），因此必须先登录。
+ * 这里提供两条路径：
+ * 1. 内置窗口扫码（passport 单点登录页），每 2s 轮询 config 接口判断是否登录成功
+ * 2. 从浏览器粘贴 Cookie 串，直接写入会话
+ *
+ * 登录态存在 Electron 的 persist:weibo 分区里，进程重启后仍然有效。
+ */
 import { BrowserWindow, session } from 'electron'
 import type { LoginState } from '../../shared/types'
 import { gated } from './rate-limit'
 
+/** 持久化分区名：Cookie、localStorage 都落在这个分区对应的磁盘目录 */
 const PARTITION = 'persist:weibo'
 
+/** 取微博专用的会话，所有微博请求（页面、接口、图片）都走它 */
 export function weiboSession(): Electron.Session {
   return session.fromPartition(PARTITION)
 }
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 
+/**
+ * 基于会话的 fetch：自动携带该分区内的 Cookie。
+ *
+ * 注意这里刻意不加 gated()：它会被 http.ts 的 fetchText/downloadFile 包在闸门内，
+ * 若在此处再加一层闸门，外层等内层、内层等外层，会直接死锁。
+ */
 async function sessionFetch(url: string, init?: RequestInit): Promise<Response> {
   const ses = weiboSession()
   const fn = (ses as unknown as { fetch?: FetchLike }).fetch
   if (typeof fn === 'function') return fn.call(ses, url, init)
+  // 老版本 Electron 没有 session.fetch，退回全局 fetch（会丢 Cookie，仅作兜底）
   return fetch(url, init)
 }
 
@@ -24,7 +43,11 @@ const LOGIN_HINT =
 
 export { LOGIN_HINT }
 
-/** 通过 m.weibo.cn 的 config 接口判断登录态，失败时回退到 Cookie 特征判断 */
+/**
+ * 判断当前是否已登录。
+ * 优先问接口（m.weibo.cn/api/config 的 data.login 是权威答案），
+ * 接口不可达时退回看 Cookie 特征：有 SUB 且（有 ALF 或 SUB 以 _2A25 开头）。
+ */
 export async function checkLogin(): Promise<LoginState> {
   const ses = weiboSession()
 
@@ -42,6 +65,7 @@ export async function checkLogin(): Promise<LoginState> {
     }
     if (json?.data?.login) {
       const uid = String(json.data.uid ?? '')
+      // 昵称单独取一次，失败不影响登录判定
       const screenName = uid ? await fetchScreenName(uid) : undefined
       return { loggedIn: true, uid, screenName }
     }
@@ -56,6 +80,7 @@ export async function checkLogin(): Promise<LoginState> {
   return { loggedIn: looksLoggedIn }
 }
 
+/** 取当前登录账号的昵称，仅用于界面显示，失败返回 undefined */
 async function fetchScreenName(uid: string): Promise<string | undefined> {
   try {
     const res = await gated(() =>
@@ -70,7 +95,12 @@ async function fetchScreenName(uid: string): Promise<string | undefined> {
   }
 }
 
-/** 把浏览器里复制的 Cookie 串写入会话 */
+/**
+ * 把浏览器里复制的 Cookie 串写入会话。
+ * 兼容 `a=1; b=2` 与换行分隔两种复制格式，同时写到 weibo.com 与 m.weibo.cn 两个域，
+ * 因为内容接口在 weibo.com，判登录与搜索在 m.weibo.cn。
+ * 写入后用 checkLogin 复核，避免用户复制了不完整或已过期的串却提示成功。
+ */
 export async function applyCookieString(raw: string): Promise<LoginState> {
   const ses = weiboSession()
   const pairs = String(raw ?? '')
@@ -80,12 +110,14 @@ export async function applyCookieString(raw: string): Promise<LoginState> {
 
   let applied = 0
   for (const pair of pairs) {
+    // 只按第一个 = 切分，Cookie 值本身可能含 =
     const index = pair.indexOf('=')
     if (index <= 0) continue
     const name = pair.slice(0, index).trim()
     const value = pair.slice(index + 1).trim()
     if (!name || !value) continue
 
+    // 同一份 Cookie 要落到两个域，否则会出现「能判登录但抓不到内容」的怪状态
     const targets: Array<{ url: string; domain: string }> = [
       { url: 'https://weibo.com/', domain: '.weibo.com' },
       { url: 'https://m.weibo.cn/', domain: '.weibo.cn' }
@@ -111,6 +143,7 @@ export async function applyCookieString(raw: string): Promise<LoginState> {
     return { loggedIn: false, message: '没有解析到有效的 Cookie，请确认复制的是完整 Cookie 串' }
   }
 
+  // 写完必须复核：Cookie 存在不代表是有效登录态
   const state = await checkLogin()
   if (!state.loggedIn) {
     return { loggedIn: false, message: 'Cookie 已写入，但登录校验未通过，可能已过期或不是登录态 Cookie' }
@@ -118,7 +151,15 @@ export async function applyCookieString(raw: string): Promise<LoginState> {
   return state
 }
 
-/** 打开内置登录窗口，扫码完成后自动关闭 */
+/**
+ * 打开内置登录窗口，扫码完成后自动关闭。
+ *
+ * 实现要点：
+ * - 窗口与主界面共用 persist:weibo 会话，登录成功即等于主界面已登录
+ * - 不做页面注入或自动点按，纯粹让用户手动扫码，规避模拟操作风险
+ * - 用 2s 轮询 config 接口代替监听页面跳转，因为微博登录成功后的跳转链路并不稳定
+ * - 5 分钟未完成视为超时，避免窗口悬挂导致 Promise 永不 resolve
+ */
 export async function openLoginWindow(): Promise<LoginState> {
   const ses = weiboSession()
   const pre = await checkLogin()
@@ -162,10 +203,12 @@ export async function openLoginWindow(): Promise<LoginState> {
       }
     })
 
+    // 微博的单点登录页，登录成功后由下面的轮询负责收尾，不依赖页面跳转
     void win.loadURL(
       'https://passport.weibo.com/sso/signin?entry=miniblog&source=miniblog&url=https%3A%2F%2Fweibo.com'
     )
 
+    // 轮询判登录：成功即关闭窗口
     timer = setInterval(() => {
       void (async () => {
         try {

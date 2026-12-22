@@ -1,3 +1,4 @@
+// 清空调试用测试数据（默认清空整张表，慎用）
 import pg from 'pg'
 
 const client = new pg.Client({

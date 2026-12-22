@@ -1,3 +1,15 @@
+/**
+ * 主界面
+ *
+ * 结构：顶栏（品牌 / 登录态 / 数据库状态 / 设置）+ 左侧抓取配置 + 右侧任务列表与日志。
+ *
+ * 状态管理全部用 useState，没有引入状态库，因为数据流只有三股：
+ * 1. 表单状态（博主、区间、下载选项、目录、并发、间隔）——用户输入
+ * 2. 任务状态（tasks / selected / menu）——由主进程推送的 TaskEvent 驱动
+ * 3. 日志（logs）——只追加，超过 800 条截断
+ *
+ * 与主进程的唯一通道是 window.api，见 src/preload/index.ts。
+ */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   AppSettings,
@@ -15,6 +27,7 @@ import { SettingsDialog } from './components/SettingsDialog'
 import { TaskCard } from './components/TaskCard'
 import { UserSearchDialog } from './components/UserSearchDialog'
 
+/** 界面上的一张任务卡片对应的状态 */
 export interface TaskState {
   id: string
   input: string
@@ -27,6 +40,7 @@ export interface TaskState {
   outputDir?: string
 }
 
+/** 新任务入列时的初始进度，避免卡片上出现 undefined */
 const EMPTY_PROGRESS: TaskProgress = {
   phase: 'resolving',
   page: 0,
@@ -39,39 +53,51 @@ const EMPTY_PROGRESS: TaskProgress = {
   bytes: 0
 }
 
+/** 终态到 TaskPhase 的映射，running 不在这里（它沿用上一帧的 phase） */
 const PHASE_OF_STATUS: Record<string, TaskPhase> = {
   done: 'done',
   stopped: 'stopped',
   error: 'error'
 }
 
+/** 两位补零，用于拼日期 */
 function pad(n: number): string {
   return String(n).padStart(2, '0')
 }
 
+/** Date → YYYY-MM-DD，给 <input type="date"> 用，必须是本地时区而不是 ISO 字符串 */
 function formatDate(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 }
 
+/** 相对今天往前推 N 天，默认区间起点用它 */
 function daysAgo(days: number): Date {
   const d = new Date()
   d.setDate(d.getDate() - days)
   return d
 }
 
+/**
+ * 去掉 Electron 在 IPC 报错时自动加的包装前缀，只留下真正的原因。
+ * 例如 "Error invoking remote method 'task:start': Error: 未登录" → "未登录"
+ */
 function cleanError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err)
   return raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, '').trim()
 }
 
 export function App() {
+  // ---- 全局：设置与数据库状态 ----
   const [settings, setSettings] = useState<AppSettings | null>(null)
   const [dbOk, setDbOk] = useState<boolean | null>(null)
   const [dbMessage, setDbMessage] = useState('正在检测数据库…')
 
+  // ---- 抓取表单 ----
   const [input, setInput] = useState('')
+  /** 通过「搜昵称」选定的博主，用于在界面上显示「已选 @某某」 */
   const [picked, setPicked] = useState<{ uid: string; name: string } | null>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
+  // 默认抓最近 30 天
   const [since, setSince] = useState(formatDate(daysAgo(30)))
   const [until, setUntil] = useState(formatDate(new Date()))
   const [images, setImages] = useState(true)
@@ -83,8 +109,11 @@ export function App() {
   const [maxGapMs, setMaxGapMs] = useState(1500)
   const [maxPages, setMaxPages] = useState(200)
 
+  // ---- 任务列表与交互 ----
   const [tasks, setTasks] = useState<TaskState[]>([])
+  /** 多选删除用；存 id 而不是索引，任务增删时不会错位 */
   const [selected, setSelected] = useState<Set<string>>(new Set())
+  /** 右键菜单的位置与所属任务 */
   const [menu, setMenu] = useState<{ x: number; y: number; taskId: string } | null>(null)
   const [logs, setLogs] = useState<LogEntry[]>([])
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -93,7 +122,9 @@ export function App() {
   const [formError, setFormError] = useState('')
   const [starting, setStarting] = useState(false)
 
+  // 启动时拉一次配置、测一次数据库、查一次登录态
   useEffect(() => {
+    // alive 防止异步返回时组件已卸载导致的 setState 警告
     let alive = true
     void (async () => {
       try {
@@ -123,8 +154,13 @@ export function App() {
     }
   }, [])
 
+  /**
+   * 订阅主进程推来的任务事件，把日志、进度、终态分别写进本地状态。
+   * 只挂一次（依赖数组为空），返回的 off 在卸载时解绑。
+   */
   useEffect(() => {
     const off = window.api.onTaskEvent((event: TaskEvent) => {
+      // 日志：追加并限制在 800 条，防止长时间跑任务把内存吃满
       if (event.type === 'log') {
         setLogs((prev) => {
           const next = [...prev, event.log]
@@ -133,6 +169,7 @@ export function App() {
         return
       }
 
+      // 进度：只覆盖对应任务，其余卡片不动
       if (event.type === 'progress') {
         setTasks((prev) =>
           prev.map((task) =>
@@ -140,6 +177,7 @@ export function App() {
               ? {
                   ...task,
                   progress: event.progress,
+                  // screenName 首次解析出来后要回填到卡片标题
                   screenName: event.progress.screenName ?? task.screenName
                 }
               : task
@@ -148,6 +186,7 @@ export function App() {
         return
       }
 
+      // 终态：状态、错误、输出目录、结束时间一次性写入
       setTasks((prev) =>
         prev.map((task) =>
           task.id === event.taskId
@@ -157,6 +196,7 @@ export function App() {
                 error: event.error,
                 outputDir: event.summary?.outputDir ?? task.outputDir,
                 screenName: event.summary?.screenName ?? task.screenName,
+                // running 时清空结束时间，终态时打上时间戳
                 finishedAt: event.status === 'running' ? undefined : Date.now(),
                 progress: {
                   ...task.progress,
@@ -201,10 +241,12 @@ export function App() {
   }, [settings, root, concurrency, minGapMs, maxGapMs])
 
   const handlePickDir = useCallback(async () => {
+    // 传当前目录作为对话框的初始位置，用户少点几次
     const picked = await window.api.selectDir(root || undefined)
     if (picked) setRoot(picked)
   }, [root])
 
+  /** 从昵称搜索结果里选定一个博主：把 UID 填进输入框并记下昵称用于展示 */
   const handlePickUser = useCallback((item: UserSearchItem) => {
     setInput(item.uid)
     setPicked({ uid: item.uid, name: item.screenName })
@@ -212,6 +254,10 @@ export function App() {
     setFormError('')
   }, [])
 
+  /**
+   * 提交任务。
+   * 前端先做一遍校验给出即时反馈，主进程那边还会用 validateTaskConfig 再校验一次（IPC 是公开入口）。
+   */
   const handleStart = useCallback(async () => {
     setFormError('')
     if (!input.trim()) {
@@ -256,6 +302,7 @@ export function App() {
     setStarting(true)
     try {
       const { taskId } = await window.api.startTask(cfg)
+      // 新任务插到最前面，并只保留最近 20 张卡片，避免列表无限增长
       setTasks((prev) =>
         [
           {
@@ -269,6 +316,7 @@ export function App() {
           ...prev
         ].slice(0, 20)
       )
+      // 本次用的参数顺手存成默认值，下次开界面就是上次的配置
       void window.api
         .saveSettings({ download: { root: cfg.root, concurrency, minGapMs, maxGapMs } })
         .then((saved) => setSettings(saved))
@@ -280,9 +328,11 @@ export function App() {
   }, [input, root, since, until, images, covers, videos, concurrency, minGapMs, maxGapMs, maxPages])
 
   const handleStop = useCallback((taskId: string) => {
+    // 不等待结果：停止是异步的，卡片上的状态会通过 task:event 回来
     void window.api.stopTask(taskId)
   }, [])
 
+  /** 多选：切换单个任务的选中状态 */
   const toggleSelect = useCallback((id: string) => {
     setSelected((prev) => {
       const next = new Set(prev)
@@ -292,6 +342,7 @@ export function App() {
     })
   }, [])
 
+  /** 全选 / 取消全选：已全选时清空，否则全选 */
   const toggleSelectAll = useCallback(() => {
     setSelected((prev) =>
       prev.size === tasks.length && tasks.length > 0 ? new Set() : new Set(tasks.map((t) => t.id))
@@ -322,7 +373,7 @@ export function App() {
     [menu, tasks]
   )
 
-  // 右键菜单：点别处/滚动/Esc 关闭
+  // 右键菜单的关闭时机：点别处 / 滚动 / 按 Esc。scroll 用捕获阶段，否则列表内部滚动收不到。
   useEffect(() => {
     if (!menu) return
     const close = (): void => setMenu(null)
@@ -334,7 +385,8 @@ export function App() {
     }
   }, [menu])
 
-  // Delete 键删除选中任务
+  // 键盘：Delete/Backspace 删除选中；Esc 关菜单。
+  // 先判断焦点是否在输入框里，否则在表单里按退格会把任务删掉。
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       const el = event.target as HTMLElement | null
@@ -344,6 +396,7 @@ export function App() {
         return
       }
       if ((event.key === 'Delete' || event.key === 'Backspace') && selected.size > 0) {
+        // 阻止浏览器默认的「返回上一页」
         event.preventDefault()
         deleteTasks([...selected])
       }
@@ -352,12 +405,14 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [selected, deleteTasks])
 
+  /** 在系统文件管理器里打开某个目录（任务输出目录，或当前保存目录） */
   const handleOpenDir = useCallback((target: string) => {
     void window.api.openPath(target)
   }, [])
 
   return (
     <div className="app">
+      {/* 顶栏：左侧品牌，右侧两个状态灯（微博登录态 / 数据库连通性）+ 设置入口 */}
       <header className="topbar">
         <div className="brand">
           <span>hi</span>
@@ -393,9 +448,11 @@ export function App() {
       </header>
 
       <div className="layout">
+        {/* 左侧：抓取配置表单。改这些值不需要点保存，下载相关项会自动落盘 */}
         <aside className="sidebar">
           <p className="section-title">抓取配置</p>
 
+          {/* 博主：三种填法（UID / 主页链接 / 搜昵称选人），最终都收敛成一个 UID */}
           <div className="field">
             <label>博主</label>
             <div className="row">
@@ -558,6 +615,7 @@ export function App() {
         </aside>
 
         <section className="content">
+          {/* 任务列表：工具栏做多选/批量删除，卡片右键也有单条操作 */}
           <div className="tasks">
             <div className="tasks-toolbar">
               <p className="section-title" style={{ margin: 0 }}>
@@ -620,6 +678,7 @@ export function App() {
         </section>
       </div>
 
+      {/* 三个弹窗按需挂载，关掉即卸载，内部状态自然重置 */}
       {settingsOpen && settings ? (
         <SettingsDialog
           settings={settings}
@@ -645,6 +704,7 @@ export function App() {
         <UserSearchDialog onClose={() => setPickerOpen(false)} onPick={handlePickUser} />
       ) : null}
 
+      {/* 右键菜单：fixed 定位，坐标夹在视口内，避免贴边时被裁掉 */}
       {menu && menuTask ? (
         <div
           className="context-menu"

@@ -1,3 +1,4 @@
+// 查库内已入库的微博条数与媒体数量，用于下载后核对
 import pg from 'pg'
 
 const client = new pg.Client({

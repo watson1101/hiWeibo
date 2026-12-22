@@ -1,3 +1,9 @@
+/**
+ * 按昵称搜索博主
+ *
+ * 搜索走主进程（同样受全局请求闸门约束），返回带认证、粉丝数的候选列表，
+ * 用户点一行即选定，UID 回填到主表单。用于「不知道博主 UID」的场景。
+ */
 import { useCallback, useState } from 'react'
 import type { UserSearchItem } from '../../../shared/types'
 
@@ -6,6 +12,7 @@ interface Props {
   onPick: (item: UserSearchItem) => void
 }
 
+/** 粉丝数按中文习惯缩写：1.2 万 / 3.45 亿 */
 function formatCount(n?: number): string {
   if (!n || n <= 0) return '—'
   if (n >= 100000000) return `${(n / 100000000).toFixed(2)} 亿`
@@ -13,6 +20,7 @@ function formatCount(n?: number): string {
   return String(n)
 }
 
+/** 去掉 Electron 给 IPC 报错包的前缀，和 App.tsx 里的同名函数保持一致 */
 function cleanError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err)
   return raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, '').trim()
@@ -25,6 +33,7 @@ export function UserSearchDialog({ onClose, onPick }: Props) {
   const [error, setError] = useState('')
   const [searched, setSearched] = useState(false)
 
+  /** 执行搜索。空关键词直接提示，不发请求；失败时清空列表并展示原因 */
   const run = useCallback(async () => {
     const q = keyword.trim()
     if (!q) {

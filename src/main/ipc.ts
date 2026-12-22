@@ -1,3 +1,11 @@
+/**
+ * IPC 注册层：渲染进程与主进程之间唯一的通道
+ *
+ * 约定：
+ * - 每个 handler 对应 preload 里 window.api 的一个方法，名字一一对应
+ * - 参数在进入业务代码前统一校验（尤其是任务配置），避免非法输入一路穿到爬虫里
+ * - 任务事件通过 webContents.send 单向推送，渲染层用 onTaskEvent 订阅
+ */
 import { BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { promises as fs } from 'node:fs'
 import type { AppSettings, DbConfig, StartTaskResult, TaskConfig } from '../shared/types'
@@ -7,6 +15,11 @@ import { initDb, testDb } from './db'
 import { getSettings, saveSettings } from './store/settings'
 import { TaskRunner } from './task/runner'
 
+/**
+ * 校验任务参数。
+ * 渲染层虽然也有表单校验，但 IPC 是公开入口，必须在主进程再兜一层，
+ * 否则任何渲染层的 bug 都会直接变成爬虫的异常参数。
+ */
 function validateTaskConfig(cfg: TaskConfig): void {
   if (!cfg || typeof cfg !== 'object') throw new Error('任务参数缺失')
   if (!String(cfg.input ?? '').trim()) throw new Error('请填写博主 UID、主页链接或昵称')
@@ -23,19 +36,27 @@ function validateTaskConfig(cfg: TaskConfig): void {
   }
 }
 
+/**
+ * 注册全部 IPC handler。
+ * getWindow 以函数形式传入而不是直接传窗口实例，这样窗口重建后仍能拿到当前窗口。
+ */
 export function registerIpc(getWindow: () => BrowserWindow | null): void {
+  /** 运行中的任务表：taskId → runner，用于停止任务和防止重复 */
   const runners = new Map<string, TaskRunner>()
 
+  // ---- 设置 ----
   ipcMain.handle('settings:get', async () => getSettings())
 
   ipcMain.handle('settings:save', async (_event, patch: Partial<AppSettings>) => {
     return saveSettings(patch ?? {})
   })
 
+  // ---- 数据库 ----
   ipcMain.handle('db:test', async (_event, cfg: DbConfig) => testDb(cfg))
 
   ipcMain.handle('db:init', async (_event, cfg: DbConfig) => initDb(cfg))
 
+  // ---- 登录态 ----
   ipcMain.handle('auth:status', async () => checkLogin())
 
   ipcMain.handle('auth:login', async () => openLoginWindow())
@@ -43,22 +64,27 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('auth:cookie', async (_event, raw: string) => applyCookieString(raw))
 
   ipcMain.handle('auth:logout', async () => {
+    // 只清 Cookie，不动其它存储，避免把界面偏好一起清掉
     await weiboSession().clearStorageData({ storages: ['cookies'] })
     return { loggedIn: false, message: '已退出登录' }
   })
 
+  // ---- 博主搜索 ----
   ipcMain.handle('weibo:searchUsers', async (_event, keyword: string) => {
     const q = String(keyword ?? '').trim()
     if (!q) throw new Error('请输入要搜索的博主昵称')
+    // 限制长度，防止把超长串直接拼进搜索 URL
     if (q.length > 40) throw new Error('关键词太长，请精简后再搜')
     return searchUsers(q)
   })
 
+  // ---- 目录选择 ----
   ipcMain.handle('dialog:selectDir', async (_event, defaultPath?: string) => {
     const win = getWindow()
     const options: Electron.OpenDialogOptions = {
       title: '选择保存目录',
       defaultPath,
+      // createDirectory 让用户在对话框里就能新建文件夹
       properties: ['openDirectory', 'createDirectory']
     }
     const result = win
@@ -68,14 +94,18 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
     return result.filePaths[0]
   })
 
+  // ---- 任务 ----
   ipcMain.handle('task:start', async (_event, cfg: TaskConfig): Promise<StartTaskResult> => {
     validateTaskConfig(cfg)
+    // 任务 id 只需要进程内唯一，用时间戳 + 随机数即可
     const taskId = `t_${Date.now().toString(36)}${Math.floor(Math.random() * 1000)}`
     const settings = await getSettings()
     const runner = new TaskRunner(taskId, cfg, settings.db, (event) => {
+      // 事件直接推给当前窗口；窗口已关闭时静默丢弃
       getWindow()?.webContents.send('task:event', event)
     })
     runners.set(taskId, runner)
+    // 任务结束（成功/失败/取消）后自动从表里摘掉，避免 Map 无限增长
     void runner.start().finally(() => runners.delete(taskId))
     return { taskId }
   })
@@ -84,13 +114,16 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
     runners.get(taskId)?.stop()
   })
 
+  // ---- 系统交互 ----
   ipcMain.handle('shell:openPath', async (_event, target: string) => {
     if (!target) return
+    // 目录可能已被用户删掉，这里补建一次，避免「打开目录」报错
     await fs.mkdir(target, { recursive: true }).catch(() => undefined)
     await shell.openPath(target)
   })
 
   ipcMain.handle('app:openExternal', async (_event, url: string) => {
+    // 只放行 http(s)，防止渲染层传入 file:// 或自定义协议触发本机程序
     if (/^https?:\/\//i.test(String(url))) await shell.openExternal(String(url))
   })
 }

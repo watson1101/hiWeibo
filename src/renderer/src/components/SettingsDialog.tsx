@@ -1,3 +1,9 @@
+/**
+ * 设置弹窗：数据库连接参数 + 默认保存目录
+ *
+ * 表单值都放在本地 state 里，点「保存」才落盘——这样用户改了一半就关掉不会污染配置。
+ * 密码序列化由主进程用 DPAPI(safeStorage) 加密，本组件拿到的只是明文回显值。
+ */
 import { useState } from 'react'
 import type { AppSettings, DbConfig, DbTestResult } from '../../../shared/types'
 
@@ -10,20 +16,24 @@ export function SettingsDialog({
   onClose: () => void
   onSaved: (saved: AppSettings, result: DbTestResult) => void
 }) {
+  // 拷贝一份，避免直接改动 props
   const [db, setDb] = useState<DbConfig>({ ...settings.db })
   const [root, setRoot] = useState(settings.download.root)
   const [busy, setBusy] = useState<'test' | 'init' | 'save' | null>(null)
   const [result, setResult] = useState<DbTestResult | null>(null)
 
+  /** 选择目录，取消则保持原值 */
   async function pickDir(): Promise<void> {
     const picked = await window.api.selectDir(root || undefined)
     if (picked) setRoot(picked)
   }
 
+  /** 泛型化的单字段更新，省掉为 8 个输入框各写一个 handler */
   function patch<K extends keyof DbConfig>(key: K, value: DbConfig[K]): void {
     setDb((prev) => ({ ...prev, [key]: value }))
   }
 
+  /** 测试连接：只探测，不建库 */
   const runTest = async (): Promise<DbTestResult> => {
     setBusy('test')
     try {
@@ -35,6 +45,10 @@ export function SettingsDialog({
     }
   }
 
+  /**
+   * 初始化数据库：库不存在时先连 postgres 建库，再建表与索引。
+   * 可重复执行，已存在则跳过。
+   */
   const runInit = async (): Promise<void> => {
     setBusy('init')
     try {
@@ -44,6 +58,10 @@ export function SettingsDialog({
     }
   }
 
+  /**
+   * 保存：先落盘，再用保存后的配置测一次连接，把结果回传给 App 更新顶栏状态灯。
+   * 下载相关的其余字段（并发、间隔）沿用当前 settings，不在这里覆盖。
+   */
   const runSave = async (): Promise<void> => {
     setBusy('save')
     try {

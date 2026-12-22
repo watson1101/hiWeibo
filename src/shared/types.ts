@@ -1,4 +1,11 @@
-/** 主进程、预加载、渲染进程共用的类型定义。仅类型，不含运行时代码。 */
+/**
+ * 主进程、预加载、渲染进程共用的类型定义。仅类型，不含运行时代码。
+ *
+ * 这里是三个进程之间的「契约」：
+ * - 主进程按这些结构返回数据
+ * - preload 用 HiWeiboApi 约束 window.api 的形状
+ * - 渲染层按同样的类型消费，改字段时三方会同时报错，不会出现静默的不一致
+ */
 
 export interface DbConfig {
   host: string
@@ -49,6 +56,7 @@ export interface TaskConfig {
   maxPages: number
 }
 
+/** 任务的几个阶段，界面据此切换进度条的展示方式 */
 export type TaskPhase =
   | 'resolving'
   | 'scanning'
@@ -90,6 +98,10 @@ export interface LogEntry {
   at: number
 }
 
+/**
+ * 主进程推给渲染层的三类事件，用 type 字段区分。
+ * 'log' 追加一行日志，'progress' 覆盖进度快照，'state' 表示任务进入终态。
+ */
 export type TaskEvent =
   | { taskId: string; type: 'log'; log: LogEntry }
   | { taskId: string; type: 'progress'; progress: TaskProgress }
@@ -130,6 +142,11 @@ export interface StartTaskResult {
   taskId: string
 }
 
+/**
+ * 渲染层可用的能力全集，由 preload 挂到 window.api。
+ * 每个方法在 src/main/ipc.ts 里都有同名的 ipcMain.handle 与之对应，
+ * 新增能力时两处必须同时改，否则渲染层调用会拿到 undefined。
+ */
 export interface HiWeiboApi {
   getSettings(): Promise<AppSettings>
   saveSettings(patch: Partial<AppSettings>): Promise<AppSettings>

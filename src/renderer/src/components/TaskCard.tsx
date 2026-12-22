@@ -1,6 +1,13 @@
+/**
+ * 任务卡片：一张卡对应一个抓取任务
+ *
+ * 纯展示组件，所有状态都来自 App，交互通过回调回传。
+ * 交互约定：单击复选框或双击卡片切换选中，右键出菜单，运行中显示「停止」否则显示「打开目录」。
+ */
 import type { TaskPhase } from '../../../shared/types'
 import type { TaskState } from '../App'
 
+/** 任务阶段的中文文案 */
 const PHASE_LABEL: Record<TaskPhase, string> = {
   resolving: '解析博主信息',
   scanning: '扫描微博列表',
@@ -11,6 +18,7 @@ const PHASE_LABEL: Record<TaskPhase, string> = {
   error: '出错'
 }
 
+/** 字节数转可读单位，小于 1KB 不显示小数 */
 function formatBytes(n: number): string {
   if (!n) return '0 B'
   const units = ['B', 'KB', 'MB', 'GB']
@@ -41,6 +49,7 @@ export function TaskCard({
   const p = task.progress
   const total = p.imagesTotal + p.videosTotal
   const done = p.imagesDone + p.videosDone
+  // 还没有总数时给一个象征性进度（扫描阶段 8%、更早 3%），让用户知道任务没卡死
   const percent =
     total > 0
       ? Math.min(100, Math.round((done / total) * 100))
@@ -50,6 +59,7 @@ export function TaskCard({
           ? 8
           : 3
 
+  // 昵称解析出来后就显示 @昵称，否则退回显示用户填的原始输入
   const title = task.screenName ? `@${task.screenName}` : task.input
   const badgeClass =
     task.status === 'running' ? 'running' : task.status === 'done' ? 'done' : task.status

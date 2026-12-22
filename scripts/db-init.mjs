@@ -1,4 +1,4 @@
-// 初始化调试数据库：hi_weibo + weibo_posts 表
+// 初始化调试数据库：hi_weibo + weibo_posts 表（与应用内「初始化数据库」等价，用于命令行/CI 场景）
 import pg from 'pg'
 
 const cfg = {
