@@ -1,0 +1,149 @@
+/** 主进程、预加载、渲染进程共用的类型定义。仅类型，不含运行时代码。 */
+
+export interface DbConfig {
+  host: string
+  port: number
+  database: string
+  user: string
+  password: string
+  ssl: boolean
+  /** 默认 public */
+  schema: string
+  /** 默认 weibo_posts */
+  table: string
+}
+
+export interface DownloadConfig {
+  /** 媒体保存根目录 */
+  root: string
+  /** 单条微博内媒体并发数 */
+  concurrency: number
+  /** 请求随机间隔下限（毫秒） */
+  minGapMs: number
+  /** 请求随机间隔上限（毫秒） */
+  maxGapMs: number
+}
+
+export interface AppSettings {
+  db: DbConfig
+  download: DownloadConfig
+}
+
+export interface TaskConfig {
+  /** 博主 UID / 主页链接 / 昵称 */
+  input: string
+  /** YYYY-MM-DD，含当天 00:00:00 */
+  since: string
+  /** YYYY-MM-DD，含当天 23:59:59 */
+  until: string
+  images: boolean
+  covers: boolean
+  videos: boolean
+  root: string
+  concurrency: number
+  /** 请求随机间隔下限（毫秒） */
+  minGapMs: number
+  /** 请求随机间隔上限（毫秒） */
+  maxGapMs: number
+  /** 安全上限，防止无限翻页 */
+  maxPages: number
+}
+
+export type TaskPhase =
+  | 'resolving'
+  | 'scanning'
+  | 'downloading'
+  | 'saving'
+  | 'done'
+  | 'stopped'
+  | 'error'
+
+export interface TaskProgress {
+  phase: TaskPhase
+  page: number
+  /** 已扫描微博条数 */
+  scanned: number
+  /** 命中时间区间的条数 */
+  matched: number
+  imagesTotal: number
+  imagesDone: number
+  videosTotal: number
+  videosDone: number
+  bytes: number
+  message?: string
+  screenName?: string
+}
+
+export interface TaskSummary {
+  uid: string
+  screenName: string
+  posts: number
+  images: number
+  videos: number
+  bytes: number
+  outputDir: string
+}
+
+export interface LogEntry {
+  level: 'info' | 'warn' | 'error' | 'success'
+  message: string
+  at: number
+}
+
+export type TaskEvent =
+  | { taskId: string; type: 'log'; log: LogEntry }
+  | { taskId: string; type: 'progress'; progress: TaskProgress }
+  | {
+      taskId: string
+      type: 'state'
+      status: 'running' | 'done' | 'stopped' | 'error'
+      error?: string
+      summary?: TaskSummary
+    }
+
+export interface DbTestResult {
+  ok: boolean
+  message: string
+  serverVersion?: string
+  databaseExists?: boolean
+  tableReady?: boolean
+}
+
+export interface LoginState {
+  loggedIn: boolean
+  uid?: string
+  screenName?: string
+  message?: string
+}
+
+/** 按昵称搜索到的一条博主结果 */
+export interface UserSearchItem {
+  uid: string
+  screenName: string
+  avatar?: string
+  followers?: number
+  verified?: boolean
+  description?: string
+}
+
+export interface StartTaskResult {
+  taskId: string
+}
+
+export interface HiWeiboApi {
+  getSettings(): Promise<AppSettings>
+  saveSettings(patch: Partial<AppSettings>): Promise<AppSettings>
+  getLoginState(): Promise<LoginState>
+  loginWithQr(): Promise<LoginState>
+  loginWithCookie(raw: string): Promise<LoginState>
+  logout(): Promise<LoginState>
+  searchUsers(keyword: string): Promise<UserSearchItem[]>
+  testDb(cfg: DbConfig): Promise<DbTestResult>
+  initDb(cfg: DbConfig): Promise<DbTestResult>
+  selectDir(defaultPath?: string): Promise<string | null>
+  startTask(cfg: TaskConfig): Promise<StartTaskResult>
+  stopTask(taskId: string): Promise<void>
+  openPath(path: string): Promise<void>
+  openExternal(url: string): Promise<void>
+  onTaskEvent(cb: (event: TaskEvent) => void): () => void
+}
