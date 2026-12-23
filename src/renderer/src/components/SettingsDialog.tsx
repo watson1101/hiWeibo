@@ -19,6 +19,7 @@ export function SettingsDialog({
   // 拷贝一份，避免直接改动 props
   const [db, setDb] = useState<DbConfig>({ ...settings.db })
   const [root, setRoot] = useState(settings.download.root)
+  const [quickSaveRoot, setQuickSaveRoot] = useState(settings.browsing.quickSaveRoot)
   const [busy, setBusy] = useState<'test' | 'init' | 'save' | null>(null)
   const [result, setResult] = useState<DbTestResult | null>(null)
 
@@ -26,6 +27,12 @@ export function SettingsDialog({
   async function pickDir(): Promise<void> {
     const picked = await window.api.selectDir(root || undefined)
     if (picked) setRoot(picked)
+  }
+
+  /** 选择「快速保存」目录（浏览页 Alt+左键 的落盘位置） */
+  async function pickQuickDir(): Promise<void> {
+    const picked = await window.api.selectDir(quickSaveRoot || undefined)
+    if (picked) setQuickSaveRoot(picked)
   }
 
   /** 泛型化的单字段更新，省掉为 8 个输入框各写一个 handler */
@@ -67,7 +74,8 @@ export function SettingsDialog({
     try {
       const saved = await window.api.saveSettings({
         db,
-        download: { ...settings.download, root: root.trim() || settings.download.root }
+        download: { ...settings.download, root: root.trim() || settings.download.root },
+        browsing: { quickSaveRoot: quickSaveRoot.trim() || settings.browsing.quickSaveRoot }
       })
       const res = await window.api.testDb(saved.db)
       onSaved(saved, res)
@@ -90,7 +98,7 @@ export function SettingsDialog({
 
         <div className="dialog-body">
           <div className="field">
-            <label>默认保存目录</label>
+            <label>默认保存目录（爬虫任务）</label>
             <div className="row">
               <div className="field">
                 <input
@@ -105,6 +113,26 @@ export function SettingsDialog({
               </button>
             </div>
             <div className="hint">下载的图片与视频存到这个目录下，按「博主_UID / 日期_微博ID」分层。</div>
+          </div>
+
+          <div className="field">
+            <label>快速保存目录（浏览微博时 Alt+左键）</label>
+            <div className="row">
+              <div className="field">
+                <input
+                  className="input"
+                  value={quickSaveRoot}
+                  onChange={(e) => setQuickSaveRoot(e.target.value)}
+                  placeholder="例如 D:\WeiboQuick"
+                />
+              </div>
+              <button className="btn" onClick={() => void pickQuickDir()}>
+                浏览
+              </button>
+            </div>
+            <div className="hint">
+              文件平铺在这一层，命名为「博主昵称_微博ID_序号.jpg/mp4」，同名不会重复下载。
+            </div>
           </div>
 
           <p className="section-title" style={{ marginTop: 18 }}>

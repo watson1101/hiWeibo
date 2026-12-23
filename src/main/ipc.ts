@@ -8,8 +8,9 @@
  */
 import { BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { promises as fs } from 'node:fs'
-import type { AppSettings, DbConfig, StartTaskResult, TaskConfig } from '../shared/types'
+import type { AppSettings, DbConfig, QuickSaveRequest, StartTaskResult, TaskConfig } from '../shared/types'
 import { applyCookieString, checkLogin, openLoginWindow, weiboSession } from './crawler/auth'
+import { fetchFeed, quickSave } from './crawler/feed'
 import { searchUsers } from './crawler/weibo'
 import { initDb, testDb } from './db'
 import { getSettings, saveSettings } from './store/settings'
@@ -76,6 +77,20 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
     // 限制长度，防止把超长串直接拼进搜索 URL
     if (q.length > 40) throw new Error('关键词太长，请精简后再搜')
     return searchUsers(q)
+  })
+
+  // ---- 浏览微博 ----
+  ipcMain.handle('weibo:feed', async (_event, kind: string, cursor?: string) => {
+    if (kind !== 'follow' && kind !== 'recommend') throw new Error('未知的信息流类型')
+    // cursor 可能是 19 位微博 ID，必须按字符串透传，不能被转成数字丢精度
+    return fetchFeed(kind, cursor ? String(cursor) : undefined)
+  })
+
+  ipcMain.handle('weibo:quickSave', async (_event, req: QuickSaveRequest) => {
+    // 渲染层只允许保存 http(s) 媒体，防止把 file:// 传进来写坏本机文件
+    const url = String(req?.url ?? '').trim()
+    if (!/^https?:\/\//i.test(url)) throw new Error('媒体地址不合法')
+    return quickSave({ ...req, url })
   })
 
   // ---- 目录选择 ----

@@ -10,7 +10,11 @@ import type {
   AppSettings,
   DbConfig,
   DbTestResult,
+  FeedKind,
+  FeedPage,
   LoginState,
+  QuickSaveRequest,
+  QuickSaveResult,
   StartTaskResult,
   TaskConfig,
   TaskEvent,
@@ -32,6 +36,12 @@ const api = {
   // ---- 微博 ----
   searchUsers: (keyword: string): Promise<UserSearchItem[]> =>
     ipcRenderer.invoke('weibo:searchUsers', keyword),
+
+  // ---- 浏览微博 ----
+  fetchFeed: (kind: FeedKind, cursor?: string): Promise<FeedPage> =>
+    ipcRenderer.invoke('weibo:feed', kind, cursor),
+  quickSave: (req: QuickSaveRequest): Promise<QuickSaveResult> =>
+    ipcRenderer.invoke('weibo:quickSave', req),
 
   // ---- 数据库 ----
   testDb: (cfg: DbConfig): Promise<DbTestResult> => ipcRenderer.invoke('db:test', cfg),

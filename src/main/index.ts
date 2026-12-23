@@ -9,7 +9,7 @@
  */
 import { cpSync, existsSync, mkdirSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { BrowserWindow, app, shell } from 'electron'
+import { BrowserWindow, app, session, shell } from 'electron'
 import { sessionFetch } from './crawler/auth'
 import { setFetchImpl } from './crawler/http'
 import { registerIpc } from './ipc'
@@ -75,6 +75,33 @@ migrateLegacyUserData()
 let mainWindow: BrowserWindow | null = null
 
 /**
+ * 给媒体域名补 Referer。
+ *
+ * 浏览微博时图片 <img>、视频 <video> 是渲染进程直接发起的请求，走 defaultSession
+ * （登录态在 persist:weibo 分区，两套 session 不共享），而图床和视频 CDN 都会校验 Referer：
+ * 实测缺 Referer 一律 403，带上后图片正常、视频返回 206 且支持拖动进度条。
+ *
+ * 只对这两个媒体域名生效，且已有 Referer 时不覆盖，不影响其它请求。
+ */
+function installMediaReferer(): void {
+  session.defaultSession.webRequest.onBeforeSendHeaders(
+    { urls: ['*://*.sinaimg.cn/*', '*://*.weibocdn.com/*'] },
+    (details, callback) => {
+      const headers = { ...details.requestHeaders }
+      // 头名大小写不固定，统一判断一次
+      const hasReferer = Object.keys(headers).some((key) => key.toLowerCase() === 'referer')
+      if (!hasReferer) {
+        // 视频 CDN 认 weibo.com，图床认移动端域名
+        headers.Referer = /weibocdn\.com/i.test(details.url)
+          ? 'https://weibo.com/'
+          : 'https://m.weibo.cn/'
+      }
+      callback({ requestHeaders: headers })
+    }
+  )
+}
+
+/**
  * 创建主窗口。
  * sandbox 关掉是为了让 preload 能直接用 Node 侧的类型；renderer 侧仍然 contextIsolation + 无 nodeIntegration，
  * 渲染层拿不到 Node，只能通过 window.api 走 IPC。
@@ -123,6 +150,8 @@ app.whenReady().then(() => {
   app.setAppUserModelId('com.hongwei.hiweibo')
   // 把基于会话的 fetch 注入爬虫层，这样请求自动带登录 Cookie
   setFetchImpl(sessionFetch)
+  // 浏览页的图片/视频由渲染进程直连，需要补 Referer 才不会被 CDN 拒绝
+  installMediaReferer()
   registerIpc(() => mainWindow)
   createWindow()
 

@@ -21,6 +21,7 @@ import type {
   TaskProgress,
   UserSearchItem
 } from '../../shared/types'
+import { BrowseView } from './components/BrowseView'
 import { LogPanel } from './components/LogPanel'
 import { LoginDialog } from './components/LoginDialog'
 import { SettingsDialog } from './components/SettingsDialog'
@@ -87,6 +88,9 @@ function cleanError(err: unknown): string {
 }
 
 export function App() {
+  /** 当前一级页面：浏览微博 / 微博爬虫（两者共用顶栏与左侧导航） */
+  const [page, setPage] = useState<'browse' | 'crawler'>('browse')
+
   // ---- 全局：设置与数据库状态 ----
   const [settings, setSettings] = useState<AppSettings | null>(null)
   const [dbOk, setDbOk] = useState<boolean | null>(null)
@@ -448,8 +452,27 @@ export function App() {
       </header>
 
       <div className="layout">
-        {/* 左侧：抓取配置表单。改这些值不需要点保存，下载相关项会自动落盘 */}
+        {/* 左侧：一级菜单常驻；抓取配置表单只在「微博爬虫」下出现 */}
         <aside className="sidebar">
+          <nav className="side-nav">
+            <button
+              className={`nav-item ${page === 'browse' ? 'on' : ''}`}
+              onClick={() => setPage('browse')}
+            >
+              <span className="nav-dot" />
+              浏览微博
+            </button>
+            <button
+              className={`nav-item ${page === 'crawler' ? 'on' : ''}`}
+              onClick={() => setPage('crawler')}
+            >
+              <span className="nav-dot" />
+              微博爬虫
+            </button>
+          </nav>
+
+          {page === 'crawler' ? (
+            <>
           <p className="section-title">抓取配置</p>
 
           {/* 博主：三种填法（UID / 主页链接 / 搜昵称选人），最终都收敛成一个 UID */}
@@ -612,9 +635,27 @@ export function App() {
             微博的内容接口需要登录态：点右上角「未登录微博」扫码登录，或在那里粘贴浏览器
             Cookie。默认每次请求随机间隔 500–1500ms，可在上方调整。
           </div>
+            </>
+          ) : (
+            <div className="side-tip">
+              <p className="section-title">浏览说明</p>
+              <p>「关注」是你关注的人发布的微博，按发布时间倒序；「推荐」是热门推荐。</p>
+              <p>单击图片查看原图、单击视频直接播放，图片可左右切换。</p>
+              <p>
+                按住 <b>Alt</b> 再点图片或视频，直接把这一个媒体存到快速保存目录。
+              </p>
+              <p className="side-tip-path">快速保存：{settings?.browsing.quickSaveRoot ?? '读取中…'}</p>
+              <p className="side-tip-path">可在「设置」里修改该目录。</p>
+              <p>微博接口需要登录态，点右上角状态灯可登录或更换账号。</p>
+            </div>
+          )}
         </aside>
 
         <section className="content">
+          {page === 'browse' ? (
+            <BrowseView onNeedLogin={() => setLoginOpen(true)} />
+          ) : (
+            <>
           {/* 任务列表：工具栏做多选/批量删除，卡片右键也有单条操作 */}
           <div className="tasks">
             <div className="tasks-toolbar">
@@ -675,6 +716,8 @@ export function App() {
           </div>
 
           <LogPanel logs={logs} onClear={() => setLogs([])} />
+            </>
+          )}
         </section>
       </div>
 

@@ -31,9 +31,16 @@ export interface DownloadConfig {
   maxGapMs: number
 }
 
+/** 浏览微博时的配置 */
+export interface BrowsingConfig {
+  /** Alt+左键 快速保存的根目录（文件平铺在这一层） */
+  quickSaveRoot: string
+}
+
 export interface AppSettings {
   db: DbConfig
   download: DownloadConfig
+  browsing: BrowsingConfig
 }
 
 export interface TaskConfig {
@@ -142,6 +149,66 @@ export interface StartTaskResult {
   taskId: string
 }
 
+/* ---------------- 浏览微博 ---------------- */
+
+/** 两个信息流：关注（我关注的博主）/ 推荐（热门推荐） */
+export type FeedKind = 'follow' | 'recommend'
+
+/** 信息流里一条微博的作者 */
+export interface FeedUser {
+  uid: string
+  name: string
+  avatar?: string
+}
+
+/** 一条可供浏览的微博（已解析好媒体地址，界面直接渲染） */
+export interface FeedPost {
+  id: string
+  /** 发布时间（毫秒时间戳），关注流按它倒序 */
+  createdAt: number
+  text: string
+  user: FeedUser
+  /** 原图地址列表（/large/ 规格） */
+  images: string[]
+  video?: { url: string; cover?: string; duration?: number }
+  reposts: number
+  comments: number
+  attitudes: number
+  /** 转发场景下原博主的昵称，用于显示「转发自 @xxx」 */
+  retweetedFrom?: string
+  /** 媒体取自被转发微博（界面上可标注） */
+  mediaFromRetweet: boolean
+  isLongText?: boolean
+}
+
+/** 一页信息流 */
+export interface FeedPage {
+  posts: FeedPost[]
+  /** 下一页游标：关注流是 max_id，推荐流是页码 */
+  cursor: string
+  hasMore: boolean
+}
+
+/** Alt+左键快速保存的请求 */
+export interface QuickSaveRequest {
+  url: string
+  kind: 'image' | 'video'
+  /** 博主昵称，用于文件名 */
+  screenName: string
+  /** 微博 ID，用于文件名与排重 */
+  postId: string
+  /** 该微博内的媒体序号，从 1 开始 */
+  seq: number
+}
+
+export interface QuickSaveResult {
+  ok: boolean
+  /** 落盘的绝对路径 */
+  path: string
+  /** 目标文件已存在且非空，没有重复下载 */
+  skipped: boolean
+}
+
 /**
  * 渲染层可用的能力全集，由 preload 挂到 window.api。
  * 每个方法在 src/main/ipc.ts 里都有同名的 ipcMain.handle 与之对应，
@@ -162,5 +229,9 @@ export interface HiWeiboApi {
   stopTask(taskId: string): Promise<void>
   openPath(path: string): Promise<void>
   openExternal(url: string): Promise<void>
+  /** 拉取一页信息流；cursor 为空表示第一页 */
+  fetchFeed(kind: FeedKind, cursor?: string): Promise<FeedPage>
+  /** Alt+左键：把单个媒体存到「快速保存」目录 */
+  quickSave(req: QuickSaveRequest): Promise<QuickSaveResult>
   onTaskEvent(cb: (event: TaskEvent) => void): () => void
 }

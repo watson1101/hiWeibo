@@ -12,7 +12,7 @@
 import { app, safeStorage } from 'electron'
 import { promises as fs } from 'node:fs'
 import { dirname, join } from 'node:path'
-import type { AppSettings, DbConfig, DownloadConfig } from '../../shared/types'
+import type { AppSettings, BrowsingConfig, DbConfig, DownloadConfig } from '../../shared/types'
 
 /** 密文前缀，用于区分明文与 safeStorage 加密后的值 */
 const ENC_PREFIX = 'enc:v1:'
@@ -39,6 +39,10 @@ function defaults(): AppSettings {
       concurrency: 3,
       minGapMs: 500,
       maxGapMs: 1500
+    },
+    browsing: {
+      // 浏览页 Alt+左键 的落盘位置，独立于抓取任务的保存目录，避免混在一起
+      quickSaveRoot: join(app.getPath('pictures'), 'hiWeibo', 'quick-save')
     }
   }
 }
@@ -121,9 +125,19 @@ function normalizeDownload(input: unknown, base: DownloadConfig): DownloadConfig
   }
 }
 
+/**
+ * 规整浏览配置。
+ * 只做去空兜底：目录为空会让 Alt+左键 无处可写，必须回落到默认值。
+ */
+function normalizeBrowsing(input: unknown, base: BrowsingConfig): BrowsingConfig {
+  const raw = (input ?? {}) as Record<string, unknown>
+  return {
+    quickSaveRoot: String(raw.quickSaveRoot ?? base.quickSaveRoot).trim() || base.quickSaveRoot
+  }
+}
+
 /** 进程内缓存；null 表示还没读过盘 */
 let cache: AppSettings | null = null
-
 /**
  * 读取配置。
  * 首次调用读盘并与默认值合并，之后直接返回缓存副本（structuredClone 防止调用方改坏缓存）。
@@ -146,7 +160,8 @@ export async function getSettings(): Promise<AppSettings> {
       { ...dbRaw, password: decryptPassword(String(dbRaw.password ?? '')) },
       base.db
     ),
-    download: normalizeDownload(raw.download, base.download)
+    download: normalizeDownload(raw.download, base.download),
+    browsing: normalizeBrowsing(raw.browsing, base.browsing)
   }
 
   cache = merged
@@ -162,7 +177,8 @@ export async function saveSettings(patch: Partial<AppSettings>): Promise<AppSett
   const current = await getSettings()
   const next: AppSettings = {
     db: normalizeDb(patch.db, current.db),
-    download: normalizeDownload(patch.download, current.download)
+    download: normalizeDownload(patch.download, current.download),
+    browsing: normalizeBrowsing(patch.browsing, current.browsing)
   }
   cache = next
 
@@ -170,7 +186,8 @@ export async function saveSettings(patch: Partial<AppSettings>): Promise<AppSett
   await fs.mkdir(dirname(target), { recursive: true })
   const payload = {
     db: { ...next.db, password: encryptPassword(next.db.password) },
-    download: next.download
+    download: next.download,
+    browsing: next.browsing
   }
   const tmp = `${target}.tmp`
   await fs.writeFile(tmp, JSON.stringify(payload, null, 2), 'utf-8')

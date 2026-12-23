@@ -180,13 +180,19 @@ export function extractUid(input: string): string | null {
  * - 网络层报错里出现「请登录 / 403 / passport」→ 标记 needLogin，界面据此引导去登录
  * - 业务层 ok !== 1 → 用接口给的 message 作为错误信息，并根据关键字判断是否属于风控/登录问题
  * 这样上层只需要判断 error.needLogin，不需要理解微博的各种错误码。
+ *
+ * referer 参数用于移动端接口（m.weibo.cn），桌面版接口才带 weibo.com 的 Referer。
  */
-async function apiGet(path: string, timeoutMs = 20000): Promise<Raw> {
+export async function apiGet(
+  path: string,
+  timeoutMs = 20000,
+  referer = 'https://weibo.com/'
+): Promise<Raw> {
   const url = path.startsWith('http') ? path : `https://weibo.com${path}`
 
   let data: Raw
   try {
-    data = await fetchJson<Raw>(url, { timeoutMs, referer: 'https://weibo.com/' })
+    data = await fetchJson<Raw>(url, { timeoutMs, referer })
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     if (/请登录|登录后|signin|passport|403/i.test(message)) {
@@ -196,8 +202,14 @@ async function apiGet(path: string, timeoutMs = 20000): Promise<Raw> {
   }
 
   if (!data || (data.ok !== 1 && data.ok !== '1')) {
-    const msg = String(data?.message ?? data?.msg ?? '接口返回异常')
-    throw new WeiboApiError(msg, /登录|登陆|验证|频繁|拥堵/.test(msg))
+    // 微博未登录时不一定给 message，而是给一个 login/signin 的跳转 url，两处一起看
+    const rawMsg = String(data?.message ?? data?.msg ?? '')
+    const hint = `${rawMsg} ${String(data?.url ?? '')}`
+    const needLogin = /登录|登陆|验证|频繁|拥堵|signin|login/i.test(hint)
+    throw new WeiboApiError(
+      rawMsg || (needLogin ? '微博接口要求登录，请先登录后再试' : '接口返回异常'),
+      needLogin
+    )
   }
   return data
 }
@@ -239,8 +251,10 @@ export async function fetchProfile(uid: string): Promise<WeiboProfile> {
  * - 移动端：mblog.pics[]，每项有 large / largest / url
  * - 桌面版：mblog.pic_ids[] 给顺序，mblog.pic_infos{pid} 给地址
  * 用 seen 集合去重，因为两套结构可能同时存在同一张图。
+ *
+ * 导出给信息流（feed.ts）复用：浏览用的结构与爬取用的完全一致。
  */
-function parseMedia(mblog: Raw): { images: WeiboImage[]; video?: WeiboVideo } {
+export function parseMedia(mblog: Raw): { images: WeiboImage[]; video?: WeiboVideo } {
   const images: WeiboImage[] = []
   const seen = new Set<string>()
 
@@ -307,8 +321,10 @@ function parseMedia(mblog: Raw): { images: WeiboImage[]; video?: WeiboVideo } {
  *
  * 转发逻辑：自身没有媒体时才回落到 retweeted_status，
  * 因为「我的转发+评论」这类内容自己的图其实是配图，不应该被原微博覆盖。
+ *
+ * 导出给 feed.ts 复用，保证浏览与抓取两条链路解析口径一致。
  */
-function parseMblog(mblog: Raw): WeiboPost | null {
+export function parseMblog(mblog: Raw): WeiboPost | null {
   const postId = String(mblog.idstr ?? mblog.id ?? '')
   if (!postId) return null
 
