@@ -9,13 +9,17 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type {
   AppSettings,
   BatchDeleteResult,
+  ComposerEvent,
   DbConfig,
   DbTestResult,
   DeletePostResult,
   DeleteProgress,
+  Draft,
   FeedKind,
   FeedPage,
   LoginState,
+  PublishRequest,
+  PublishResult,
   QuickSaveRequest,
   QuickSaveResult,
   StartTaskResult,
@@ -59,6 +63,29 @@ const api = {
     ipcRenderer.on('weibo:deleteProgress', handler)
     return () => {
       ipcRenderer.off('weibo:deleteProgress', handler)
+    }
+  },
+
+  publishPost: (req: PublishRequest): Promise<PublishResult> => ipcRenderer.invoke('weibo:publish', req),
+
+  // ---- 草稿箱 / 定时发送 ----
+  listDrafts: (): Promise<Draft[]> => ipcRenderer.invoke('drafts:list'),
+  saveDraft: (draft: Partial<Draft>): Promise<Draft> => ipcRenderer.invoke('drafts:save', draft),
+  removeDraft: (id: string): Promise<void> => ipcRenderer.invoke('drafts:remove', id),
+  sendDraftNow: (id: string): Promise<{ result: PublishResult; draft: Draft }> =>
+    ipcRenderer.invoke('drafts:sendNow', id),
+  cancelDraftSchedule: (id: string): Promise<Draft> => ipcRenderer.invoke('drafts:unschedule', id),
+  /** 选图对话框，返回本地绝对路径数组 */
+  selectImages: (): Promise<string[]> => ipcRenderer.invoke('dialog:selectImages'),
+  /** 本地图片缩略图（base64 data URL），失败返回空串 */
+  fileThumb: (path: string): Promise<string> => ipcRenderer.invoke('file:thumb', path),
+  openDraftsDir: (): Promise<void> => ipcRenderer.invoke('app:openDraftsDir'),
+  /** 定时任务到点后的结果推送（成功/失败），返回取消订阅函数 */
+  onComposerEvent: (cb: (event: ComposerEvent) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: ComposerEvent): void => cb(payload)
+    ipcRenderer.on('composer:event', handler)
+    return () => {
+      ipcRenderer.off('composer:event', handler)
     }
   },
 

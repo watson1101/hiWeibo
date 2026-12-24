@@ -10,6 +10,11 @@ files:
   - out/**/*
   - package.json
 
+# 托盘图标要能在运行时按路径读取，所以复制到 resources/ 下（app.asar 里的文件读不了路径）
+extraResources:
+  - from: build/icon.png
+    to: icon.png
+
 asar: true
 
 win:

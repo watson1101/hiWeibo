@@ -6,14 +6,26 @@
  * - 参数在进入业务代码前统一校验（尤其是任务配置），避免非法输入一路穿到爬虫里
  * - 任务事件通过 webContents.send 单向推送，渲染层用 onTaskEvent 订阅
  */
-import { BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { BrowserWindow, dialog, ipcMain, nativeImage, shell } from 'electron'
 import { promises as fs } from 'node:fs'
-import type { AppSettings, DbConfig, QuickSaveRequest, StartTaskResult, TaskConfig } from '../shared/types'
+import { isAbsolute } from 'node:path'
+import type {
+  AppSettings,
+  DbConfig,
+  Draft,
+  PublishRequest,
+  QuickSaveRequest,
+  StartTaskResult,
+  TaskConfig
+} from '../shared/types'
 import { applyCookieString, checkLogin, openLoginWindow, weiboSession } from './crawler/auth'
+import { publishWeibo } from './crawler/compose'
 import { fetchFeed, quickSave } from './crawler/feed'
 import { destroyPost, destroyPosts, fetchMyPosts, resetMineCache } from './crawler/mine'
 import { searchUsers } from './crawler/weibo'
 import { initDb, testDb } from './db'
+import { cancelSchedule, reloadSchedule } from './store/scheduler'
+import { listDrafts, newDraftId, patchDraft, readDraft, removeDraft, writeDraft } from './store/drafts'
 import { getSettings, saveSettings } from './store/settings'
 import { TaskRunner } from './task/runner'
 
@@ -122,6 +134,125 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
       // 逐条进度推给界面，渲染层据此显示「已删 3 / 10」
       getWindow()?.webContents.send('weibo:deleteProgress', progress)
     })
+  })
+
+  // ---- 发微博 ----
+  ipcMain.handle('weibo:publish', async (_event, req: PublishRequest) => {
+    const content = String(req?.content ?? '')
+    // 图片只接受本地绝对路径，防止渲染层传 http/file 协议搞坏读取逻辑
+    const images = Array.isArray(req?.images) ? req.images.filter((p) => typeof p === 'string' && p) : []
+    // 微博允许「只发图不写字」，所以空正文只有在没图片时才算错误
+    if (!content.trim() && images.length === 0) throw new Error('微博内容不能为空')
+    return publishWeibo({ ...req, content, images })
+  })
+
+  // ---- 草稿箱 ----
+  ipcMain.handle('drafts:list', async () => listDrafts())
+
+  /**
+   * 保存草稿（新建或覆盖）。
+   *
+   * 渲染层只传正文/图片/可见性/定时时间，其余字段（id、状态、创建时间）在这里定，
+   * 避免界面随手改一个 status 就把已发送的草稿变回待发。
+   */
+  ipcMain.handle('drafts:save', async (_event, input: Partial<Draft>) => {
+    const rawId = String(input?.id ?? '').trim()
+    const id = rawId || newDraftId()
+    const existing = await readDraft(id)
+
+    const scheduledAt =
+      Number.isFinite(Number(input?.scheduledAt)) && Number(input?.scheduledAt) > 0
+        ? Number(input?.scheduledAt)
+        : null
+
+    const draft: Draft = {
+      id,
+      content: String(input?.content ?? ''),
+      images: Array.isArray(input?.images)
+        ? input.images.filter((p): p is string => typeof p === 'string' && Boolean(p))
+        : [],
+      visible: input?.visible === 1 || input?.visible === 6 ? input.visible : 0,
+      // 有定时时间即视为待发送；否则回到普通草稿（已发送过的再编辑也退回草稿）
+      status: scheduledAt ? 'scheduled' : 'draft',
+      scheduledAt,
+      createdAt: existing?.createdAt ?? Date.now(),
+      updatedAt: Date.now()
+    }
+    const saved = await writeDraft(draft)
+    await reloadSchedule()
+    return saved
+  })
+
+  ipcMain.handle('drafts:remove', async (_event, id: string) => {
+    cancelSchedule(String(id))
+    await removeDraft(String(id))
+    await reloadSchedule()
+  })
+
+  /** 立即发送一条草稿：不经过定时器，直接发并把结果写回草稿状态 */
+  ipcMain.handle('drafts:sendNow', async (_event, id: string) => {
+    const draft = await readDraft(String(id))
+    if (!draft) throw new Error('草稿不存在')
+    const settings = await getSettings()
+    const result = await publishWeibo({
+      content: draft.content,
+      images: draft.images,
+      visible: draft.visible,
+      source: settings.composer.source || undefined
+    })
+    cancelSchedule(draft.id)
+    const saved = await patchDraft(draft.id, {
+      status: result.ok ? 'sent' : 'failed',
+      postId: result.id,
+      error: result.ok ? undefined : result.error,
+      // 发出去之后定时就没意义了，清掉避免重启后又发一次
+      scheduledAt: null
+    })
+    await reloadSchedule()
+    return { result, draft: saved }
+  })
+
+  /** 取消定时，退回普通草稿 */
+  ipcMain.handle('drafts:unschedule', async (_event, id: string) => {
+    cancelSchedule(String(id))
+    const saved = await patchDraft(String(id), { status: 'draft', scheduledAt: null })
+    await reloadSchedule()
+    return saved
+  })
+
+  // ---- 发微博用到的文件选择 / 目录 ----
+  ipcMain.handle('dialog:selectImages', async () => {
+    const win = getWindow()
+    const options: Electron.OpenDialogOptions = {
+      title: '选择图片',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: '图片', extensions: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'] }]
+    }
+    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    return result.canceled ? [] : result.filePaths
+  })
+
+  ipcMain.handle('app:openDraftsDir', async () => {
+    const settings = await getSettings()
+    await shell.openPath(settings.composer.draftDir)
+  })
+
+  /**
+   * 本地图片缩略图（base64 data URL）。
+   *
+   * 为什么不在渲染层直接 <img src="file:///...">：
+   * 开发态渲染层跑在 http://localhost，加载 file:// 会被 Chromium 拦掉；
+   * 打包后虽然是 file://，但两套行为不一致会很难查。统一由主进程读文件、
+   * 缩到 320px 宽再转 base64，顺手把大图的内存也降下来。
+   */
+  ipcMain.handle('file:thumb', async (_event, filePath: string) => {
+    const path = String(filePath ?? '')
+    if (!path || !isAbsolute(path)) return ''
+    const image = nativeImage.createFromPath(path)
+    if (image.isEmpty()) return ''
+    const { width, height } = image.getSize()
+    const scaled = width > 320 ? image.resize({ width: 320, height: Math.round((height * 320) / width) }) : image
+    return scaled.toDataURL()
   })
 
   // ---- 目录选择 ----

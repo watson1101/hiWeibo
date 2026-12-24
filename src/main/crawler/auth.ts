@@ -44,9 +44,47 @@ const LOGIN_HINT =
 export { LOGIN_HINT }
 
 /**
+ * weibo.com 侧会话是否真的可用。
+ *
+ * 为什么要单独探一次：微博的扫码登录先在 m.weibo.cn 侧生效，weibo.com 侧的
+ * ALF / SUB 要等 SSO 跳转回来才补齐。中间会有一个「m.weibo.cn 说已登录、
+ * 但 weibo.com 所有接口都 403 前方有点拥堵」的半登录态。
+ *
+ * 返回 'ok' 可用，'no' 明确不可用（401/403 或 ok:0），'unknown' 网络或异常（不作判断依据）。
+ */
+async function probeWeiboApi(uid: string): Promise<'ok' | 'no' | 'unknown'> {
+  if (!uid) return 'unknown'
+  try {
+    // 用 mymblog：这个接口对游客一律 403「前方有点拥堵，请登录后使用」，
+    // 是判断 weibo.com 侧会话是否真的可用的可靠探针。
+    // （profile/info 不能用——游客也能访问，会把半登录态误判成正常登录）
+    const res = await gated(() =>
+      sessionFetch(
+        `https://weibo.com/ajax/statuses/mymblog?uid=${uid}&page=1&feature=0&since_id=&close_comment=0`,
+        { headers: { Accept: 'application/json, text/plain, */*', Referer: 'https://weibo.com/' } }
+      )
+    )
+    if (res.status === 401 || res.status === 403) return 'no'
+    if (!res.ok) return 'unknown'
+    const json = (await res.json()) as { ok?: number }
+    return json?.ok === 1 ? 'ok' : 'no'
+  } catch {
+    return 'unknown'
+  }
+}
+
+/**
  * 判断当前是否已登录。
- * 优先问接口（m.weibo.cn/api/config 的 data.login 是权威答案），
- * 接口不可达时退回看 Cookie 特征：有 SUB 且（有 ALF 或 SUB 以 _2A25 开头）。
+ *
+ * 判定顺序：
+ * 1. 问 m.weibo.cn/api/config 的 data.login —— 这是权威答案
+ * 2. 接口**明确回答** login:false 时直接判未登录，不再用 Cookie 兜底
+ * 3. m.weibo.cn 说已登录时，再探一次 weibo.com 接口，确认不是半登录态
+ * 4. 只有接口不可达 / 返回不是 JSON 时，才退回看 Cookie 特征
+ *
+ * 第 2 条很关键：早期版本在 login:false 时仍然走 Cookie 兜底，
+ * 而微博过期后 SUB 往往还留着（值仍以 _2A25 开头），导致明明已掉线却报「已登录」，
+ * 结果是扫码窗口不弹、发帖接口一直 403 invalid csrf token，用户完全无从下手。
  */
 export async function checkLogin(): Promise<LoginState> {
   const ses = weiboSession()
@@ -65,12 +103,19 @@ export async function checkLogin(): Promise<LoginState> {
     }
     if (json?.data?.login) {
       const uid = String(json.data.uid ?? '')
+      // 半登录态：m.weibo.cn 已登录但 weibo.com 还调不通，界面上不能显示「已登录」
+      const probe = await probeWeiboApi(uid)
+      if (probe === 'no') {
+        return { loggedIn: false, message: '登录态不完整（weibo.com 会话未建立），请重新登录或粘贴 Cookie' }
+      }
       // 昵称单独取一次，失败不影响登录判定
       const screenName = uid ? await fetchScreenName(uid) : undefined
       return { loggedIn: true, uid, screenName }
     }
+    // 接口给了明确答复：未登录
+    if (json?.data && json.data.login === false) return { loggedIn: false }
   } catch {
-    /* 接口不可达时走 Cookie 判断 */
+    /* 接口不可达时才走下面的 Cookie 判断 */
   }
 
   const cookies = await ses.cookies.get({ domain: '.weibo.com' })
@@ -78,6 +123,19 @@ export async function checkLogin(): Promise<LoginState> {
   const alf = cookies.find((c) => c.name === 'ALF')
   const looksLoggedIn = Boolean(sub && (alf || sub.value.startsWith('_2A25')))
   return { loggedIn: looksLoggedIn }
+}
+
+/** 只问 m.weibo.cn 的登录标志，用于扫码窗口的高频轮询（不触发 weibo.com 探测） */
+async function wapLoggedIn(): Promise<boolean> {
+  try {
+    const res = await sessionFetch('https://m.weibo.cn/api/config', {
+      headers: { Accept: 'application/json, text/plain, */*', Referer: 'https://m.weibo.cn/' }
+    })
+    const json = (await res.json()) as { data?: { login?: boolean } }
+    return json?.data?.login === true
+  } catch {
+    return false
+  }
 }
 
 /** 取当前登录账号的昵称，仅用于界面显示，失败返回 undefined */
@@ -157,7 +215,11 @@ export async function applyCookieString(raw: string): Promise<LoginState> {
  * 实现要点：
  * - 窗口与主界面共用 persist:weibo 会话，登录成功即等于主界面已登录
  * - 不做页面注入或自动点按，纯粹让用户手动扫码，规避模拟操作风险
- * - 用 2s 轮询 config 接口代替监听页面跳转，因为微博登录成功后的跳转链路并不稳定
+ * - 用 2s 轮询 m.weibo.cn 的 login 标志代替监听页面跳转，因为登录成功后的跳转链路并不稳定
+ * - **扫码成功后不要立刻关窗口**：m.weibo.cn 的登录先生效，weibo.com 侧的 ALF/SUB 要靠
+ *   SSO 跳转回来才补齐。早期版本在这里直接 destroy，结果留下「显示已登录、接口全 403」的
+ *   半登录态，发帖、看列表全部不可用。所以这里主动访问一次 weibo.com 等 SSO 落定，
+ *   再用 weibo.com 自己的接口验证，验证通过才收尾。
  * - 5 分钟未完成视为超时，避免窗口悬挂导致 Promise 永不 resolve
  */
 export async function openLoginWindow(): Promise<LoginState> {
@@ -167,6 +229,7 @@ export async function openLoginWindow(): Promise<LoginState> {
 
   return new Promise<LoginState>((resolve) => {
     let settled = false
+    let finishing = false
     let timer: NodeJS.Timeout | null = null
 
     const win = new BrowserWindow({
@@ -203,20 +266,48 @@ export async function openLoginWindow(): Promise<LoginState> {
       }
     })
 
-    // 微博的单点登录页，登录成功后由下面的轮询负责收尾，不依赖页面跳转
-    void win.loadURL(
-      'https://passport.weibo.com/sso/signin?entry=miniblog&source=miniblog&url=https%3A%2F%2Fweibo.com'
-    )
+    // 落点必须在 weibo.com 域：登录状态要写进 weibo.com 的 Cookie，
+    // 若只在 passport 域完成登录，会留下「m.weibo.cn 已登录、weibo.com 全 403」的半登录态。
+    void win.loadURL('https://weibo.com/newlogin?url=https%3A%2F%2Fweibo.com')
 
-    // 轮询判登录：成功即关闭窗口
+    /** 扫码成功后的收尾：先让 SSO 回 weibo.com 落 cookie，再验证接口是否真的能用 */
+    const settleBySso = async (): Promise<void> => {
+      if (finishing || settled) return
+      finishing = true
+      try {
+        const state = await checkLogin()
+        const uid = state.uid ?? ''
+        // 已经能调 weibo.com 接口，说明 SSO 早就落好了
+        if (uid && (await probeWeiboApi(uid)) === 'ok') {
+          finish({ loggedIn: true, uid, screenName: state.screenName })
+          return
+        }
+        // 主动访问一次 weibo.com，让 SSO 跳转把 ALF/SUB 写进 weibo.com 域
+        await win.loadURL('https://weibo.com/').catch(() => undefined)
+        await new Promise((r) => setTimeout(r, 4000))
+        const after = await checkLogin()
+        const afterUid = after.uid ?? uid
+        const probe = afterUid ? await probeWeiboApi(afterUid) : 'no'
+        if (after.loggedIn && probe !== 'no') {
+          finish({ loggedIn: true, uid: afterUid, screenName: after.screenName })
+          return
+        }
+        finish({
+          loggedIn: false,
+          message: '扫码成功但 weibo.com 会话没建立，请重试一次；若仍失败，改用「粘贴 Cookie」登录'
+        })
+      } catch {
+        finish({ loggedIn: false, message: '登录校验失败，请重试' })
+      } finally {
+        finishing = false
+      }
+    }
+
+    // 轮询：只问 m.weibo.cn 的登录标志，命中后再走 SSO 收尾
     timer = setInterval(() => {
       void (async () => {
-        try {
-          const state = await checkLogin()
-          if (state.loggedIn) finish(state)
-        } catch {
-          /* 继续等待 */
-        }
+        if (finishing || settled) return
+        if (await wapLoggedIn()) void settleBySso()
       })()
     }, 2000)
 

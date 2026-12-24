@@ -12,7 +12,9 @@
  * 媒体交互：单击看大图/播视频（遮罩浮层），Alt+左键 直接把该媒体存到「快速保存」目录。
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { FeedKind, FeedPost } from '../../../shared/types'
+import type { Draft, FeedKind, FeedPost } from '../../../shared/types'
+import { ComposeDialog } from './ComposeDialog'
+import { DraftsDialog } from './DraftsDialog'
 import { MediaViewer } from './MediaViewer'
 
 const TABS: { key: FeedKind; label: string }[] = [
@@ -135,6 +137,9 @@ export function BrowseView({ onNeedLogin }: { onNeedLogin: () => void }): React.
   const [tab, setTab] = useState<FeedKind>('follow')
   const [toast, setToast] = useState('')
   const [viewer, setViewer] = useState<ViewerState>(null)
+  /** 发微博弹窗：null 关闭；'new' 新写一条；Draft 编辑已有草稿 */
+  const [composer, setComposer] = useState<'new' | Draft | null>(null)
+  const [draftsOpen, setDraftsOpen] = useState(false)
   const follow = useFeed('follow')
   const recommend = useFeed('recommend')
   const active = tab === 'follow' ? follow : recommend
@@ -228,6 +233,12 @@ export function BrowseView({ onNeedLogin }: { onNeedLogin: () => void }): React.
           </button>
         ))}
         <div className="spacer" />
+        <button className="btn btn-sm btn-ghost" onClick={() => setDraftsOpen(true)}>
+          草稿箱
+        </button>
+        <button className="btn btn-sm btn-primary" onClick={() => setComposer('new')}>
+          发微博
+        </button>
         <button className="btn btn-sm btn-ghost" onClick={() => void active.loadMore({ reset: true })}>
           刷新
         </button>
@@ -334,6 +345,34 @@ export function BrowseView({ onNeedLogin }: { onNeedLogin: () => void }): React.
           onClose={() => setViewer(null)}
           onIndex={(index) => setViewer({ mode: 'images', post: viewer.post, index })}
           onSave={(url, kind, seq) => void saveMedia(viewer.post, url, kind, seq)}
+        />
+      ) : null}
+
+      {draftsOpen ? (
+        <DraftsDialog
+          onClose={() => setDraftsOpen(false)}
+          onEdit={(draft) => {
+            setDraftsOpen(false)
+            setComposer(draft)
+          }}
+        />
+      ) : null}
+
+      {composer ? (
+        <ComposeDialog
+          draft={composer === 'new' ? null : composer}
+          onClose={() => setComposer(null)}
+          onSaved={(saved) => {
+            // 存草稿/存定时后关窗，并提示落地位置（定时还需要应用常驻）
+            setComposer(null)
+            setToast(saved.scheduledAt ? `已保存，将在 ${new Date(saved.scheduledAt).toLocaleString()} 发出` : '已存入草稿箱')
+          }}
+          onPublished={(result) => {
+            setComposer(null)
+            setToast(result.source ? `已发布（来源：${result.source}）` : '已发布')
+            // 自己刚发的微博通常就在关注流里，刷新一下能让用户马上看到结果
+            void active.loadMore({ reset: true })
+          }}
         />
       ) : null}
     </div>

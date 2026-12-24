@@ -83,8 +83,8 @@ async function bootstrapToken(): Promise<string> {
   }
 }
 
-/** 取删除所需的 csrf token；force 用于 token 失效后的强制刷新 */
-async function ensureXsrfToken(force = false): Promise<string> {
+/** 取删除 / 发博所需的 csrf token；force 用于 token 失效后的强制刷新 */
+export async function ensureXsrfToken(force = false): Promise<string> {
   if (!force && tokenCache) return tokenCache
   let token = await readToken()
   if (!token) token = await bootstrapToken()

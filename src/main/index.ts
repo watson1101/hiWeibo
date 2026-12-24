@@ -9,10 +9,12 @@
  */
 import { cpSync, existsSync, mkdirSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { BrowserWindow, app, session, shell } from 'electron'
+import { BrowserWindow, Menu, Notification, Tray, app, nativeImage, session, shell } from 'electron'
 import { sessionFetch } from './crawler/auth'
 import { setFetchImpl } from './crawler/http'
 import { registerIpc } from './ipc'
+import { getSettings, cachedComposerConfig } from './store/settings'
+import { startScheduler } from './store/scheduler'
 
 /** 用户数据目录名，固定不随产品名变化 */
 const APP_DIR_NAME = 'hi-weibo'
@@ -73,6 +75,73 @@ function migrateLegacyUserData(): void {
 migrateLegacyUserData()
 
 let mainWindow: BrowserWindow | null = null
+/** 托盘实例；存在即表示进程可以在没有窗口时继续存活（定时发送依赖它） */
+let tray: Tray | null = null
+/** 是否正在真正退出：用来区分「关窗口」与「退出应用」 */
+let quitting = false
+
+/**
+ * 托盘图标。
+ * 打包后图标被 electron-builder 放到 resources/ 下（见 electron-builder.yml 的 extraResources），
+ * 开发态直接从 build/ 读。托盘只显示 16px，这里顺手缩一下，避免系统托盘里糊成一团。
+ */
+function trayImage(): Electron.NativeImage {
+  const iconPath = app.isPackaged
+    ? join(process.resourcesPath, 'icon.png')
+    : join(app.getAppPath(), 'build', 'icon.png')
+  const image = nativeImage.createFromPath(iconPath)
+  return image.isEmpty() ? image : image.resize({ width: 16, height: 16 })
+}
+
+/** 显示主窗口（托盘点击、定时任务完成后都用它） */
+function showMainWindow(): void {
+  if (!mainWindow) {
+    createWindow()
+    return
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+}
+
+/**
+ * 创建托盘。
+ *
+ * 定时发送必须依赖进程常驻，所以关窗口时只是隐藏，进程继续跑定时器。
+ * 托盘菜单提供「打开主界面 / 打开草稿目录 / 退出」三个出口，避免用户找不到退出方式。
+ */
+function createTray(): void {
+  if (tray) return
+  const image = trayImage()
+  if (image.isEmpty()) return
+
+  tray = new Tray(image)
+  tray.setToolTip('hiWeibo')
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: '打开主界面', click: () => showMainWindow() },
+      {
+        label: '打开草稿目录',
+        click: () => {
+          void (async () => {
+            const settings = await getSettings()
+            void shell.openPath(settings.composer.draftDir)
+          })()
+        }
+      },
+      { type: 'separator' },
+      {
+        label: '退出 hiWeibo',
+        click: () => {
+          quitting = true
+          app.quit()
+        }
+      }
+    ])
+  )
+  // 双击托盘图标直接唤起窗口，符合 Windows 用户习惯
+  tray.on('double-click', () => showMainWindow())
+}
 
 /**
  * 给媒体域名补 Referer。
@@ -130,6 +199,20 @@ function createWindow(): void {
     mainWindow = null
   })
 
+  /**
+   * 关闭到托盘。
+   * close 事件必须是同步判断，所以这里读 settings 的进程内缓存（启动时已预热过），
+   * 不在这里 await 读盘 —— 异步回调赶不上，窗口会先被关掉。
+   * 只有配置开启且托盘存在时才拦截，否则保持「关掉就是退出」的直觉行为。
+   */
+  mainWindow.on('close', (event) => {
+    if (quitting || !tray) return
+    const composer = cachedComposerConfig()
+    if (composer && !composer.closeToTray) return
+    event.preventDefault()
+    mainWindow?.hide()
+  })
+
   // 页面里的 target=_blank 等外链一律交给系统浏览器，不在应用内开新窗口
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) void shell.openExternal(url)
@@ -145,7 +228,7 @@ function createWindow(): void {
   }
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   // Windows 任务栏归组标识，非 Windows 上是空操作
   app.setAppUserModelId('com.hongwei.hiweibo')
   // 把基于会话的 fetch 注入爬虫层，这样请求自动带登录 Cookie
@@ -155,13 +238,47 @@ app.whenReady().then(() => {
   registerIpc(() => mainWindow)
   createWindow()
 
+  // 预热配置缓存：窗口 close 事件需要同步拿到 closeToTray
+  await getSettings()
+  // 没有托盘的平台（少数 Linux 桌面环境）就退化成普通关窗退出
+  try {
+    createTray()
+  } catch {
+    tray = null
+  }
+
+  /**
+   * 定时任务到点后的处理：
+   * 1. 推事件给界面刷新草稿箱
+   * 2. 弹系统通知，让窗口被隐藏时也能知道发出去了
+   */
+  await startScheduler((event) => {
+    mainWindow?.webContents.send('composer:event', event)
+    if (Notification.isSupported()) {
+      const ok = event.type === 'sent'
+      new Notification({
+        title: ok ? '定时微博已发出' : '定时微博发送失败',
+        body: ok
+          ? (event.draft.content || '').replace(/\s+/g, ' ').slice(0, 80) || '（无正文）'
+          : event.draft.error ?? '未知原因'
+      }).show()
+    }
+  })
+
   // macOS 上点 Dock 图标时，若没有窗口则重建
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    else showMainWindow()
   })
 })
 
+// 走托盘退出时要允许进程真正结束，先标记再交给 app.quit
+app.on('before-quit', () => {
+  quitting = true
+})
+
 app.on('window-all-closed', () => {
-  // macOS 的惯例是关窗不退出应用
+  // 有托盘时窗口只是隐藏，通常不会走到这里；
+  // 一旦走到（例如托盘不可用），macOS 保持常驻，其它平台直接退出
   if (process.platform !== 'darwin') app.quit()
 })

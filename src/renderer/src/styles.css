@@ -1396,3 +1396,240 @@ select {
 .side-tip-warn {
   color: #e6a23c;
 }
+
+/* ========== 发微博弹窗 ========== */
+/* 正文 + 图片 + 工具栏，520px 太窄，单独加一个宽版弹窗 */
+.dialog-wide {
+  width: 720px;
+}
+
+.compose-text {
+  width: 100%;
+  min-height: 140px;
+  resize: vertical;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 13.5px;
+  line-height: 1.7;
+  outline: none;
+}
+
+.compose-text:focus {
+  border-color: var(--accent);
+}
+
+.compose-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.compose-ico {
+  margin-right: 2px;
+}
+
+.compose-count {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.compose-count.over {
+  color: var(--err);
+  font-weight: 600;
+}
+
+/* emoji 面板：固定 10 列，够密但不至于挤成一团 */
+.emoji-panel {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  gap: 2px;
+  margin-top: 8px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+
+.emoji-item {
+  border: none;
+  background: transparent;
+  font-size: 18px;
+  line-height: 1;
+  padding: 6px 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.emoji-item:hover {
+  background: var(--accent-soft);
+}
+
+/* 已选图片：一行 6 个，超出换行 */
+.compose-imgs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.compose-img {
+  position: relative;
+  width: 86px;
+  height: 86px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--panel-3);
+}
+
+.compose-img img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.compose-img-ph {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.compose-img-del {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(0, 0, 0, 0.62);
+  color: #fff;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.compose-img:hover .compose-img-del {
+  opacity: 1;
+}
+
+.compose-img.add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 26px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.compose-img.add:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.compose-opts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+/* ========== 草稿箱 ========== */
+.draft-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.draft-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+
+.draft-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 正文最多两行，超出省略，点编辑看全文 */
+.draft-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.draft-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.draft-badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  border: 1px solid var(--border);
+  background: var(--panel-3);
+}
+
+.draft-badge.st-scheduled {
+  color: var(--warn);
+  border-color: rgba(242, 181, 68, 0.4);
+  background: rgba(242, 181, 68, 0.12);
+}
+
+.draft-badge.st-sent {
+  color: var(--ok);
+  border-color: rgba(62, 207, 142, 0.4);
+  background: rgba(62, 207, 142, 0.12);
+}
+
+.draft-badge.st-failed {
+  color: var(--err);
+  border-color: rgba(242, 84, 91, 0.4);
+  background: rgba(242, 84, 91, 0.12);
+}
+
+.draft-badge.st-sending {
+  color: var(--accent);
+  border-color: rgba(255, 159, 26, 0.4);
+  background: var(--accent-soft);
+}
+
+.draft-error {
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--err);
+  word-break: break-word;
+}
+
+.draft-ops {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 6px;
+}

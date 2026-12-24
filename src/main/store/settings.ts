@@ -12,7 +12,13 @@
 import { app, safeStorage } from 'electron'
 import { promises as fs } from 'node:fs'
 import { dirname, join } from 'node:path'
-import type { AppSettings, BrowsingConfig, DbConfig, DownloadConfig } from '../../shared/types'
+import type {
+  AppSettings,
+  BrowsingConfig,
+  ComposerConfig,
+  DbConfig,
+  DownloadConfig
+} from '../../shared/types'
 
 /** 密文前缀，用于区分明文与 safeStorage 加密后的值 */
 const ENC_PREFIX = 'enc:v1:'
@@ -43,6 +49,14 @@ function defaults(): AppSettings {
     browsing: {
       // 浏览页 Alt+左键 的落盘位置，独立于抓取任务的保存目录，避免混在一起
       quickSaveRoot: join(app.getPath('pictures'), 'hiWeibo', 'quick-save')
+    },
+    composer: {
+      // 草稿放在文档目录下，用户能在资源管理器里直接找到、备份、手改
+      draftDir: join(app.getPath('documents'), 'hiWeibo', 'drafts'),
+      // 微博的「来自」由服务端按应用标识决定，这里只是尽力尝试，不保证生效
+      source: 'hiWeibo',
+      // 定时发送依赖进程常驻，默认开启关闭到托盘
+      closeToTray: true
     }
   }
 }
@@ -136,8 +150,30 @@ function normalizeBrowsing(input: unknown, base: BrowsingConfig): BrowsingConfig
   }
 }
 
+/**
+ * 规整发微博配置。
+ * 草稿目录为空会让草稿无处可存，必须回落默认值；
+ * source 允许留空（表示不尝试自定义小尾巴），但去空白后为空时保留空串。
+ */
+function normalizeComposer(input: unknown, base: ComposerConfig): ComposerConfig {
+  const raw = (input ?? {}) as Record<string, unknown>
+  return {
+    draftDir: String(raw.draftDir ?? base.draftDir).trim() || base.draftDir,
+    source: String(raw.source ?? base.source).trim(),
+    closeToTray: raw.closeToTray === undefined ? base.closeToTray : Boolean(raw.closeToTray)
+  }
+}
+
 /** 进程内缓存；null 表示还没读过盘 */
 let cache: AppSettings | null = null
+/**
+ * 同步读取 composer 配置（进程内缓存）。
+ * 给窗口 close 这类「必须同步判断」的场景用；没读过盘时返回 null，调用方按默认值处理。
+ */
+export function cachedComposerConfig(): ComposerConfig | null {
+  return cache ? { ...cache.composer } : null
+}
+
 /**
  * 读取配置。
  * 首次调用读盘并与默认值合并，之后直接返回缓存副本（structuredClone 防止调用方改坏缓存）。
@@ -161,7 +197,8 @@ export async function getSettings(): Promise<AppSettings> {
       base.db
     ),
     download: normalizeDownload(raw.download, base.download),
-    browsing: normalizeBrowsing(raw.browsing, base.browsing)
+    browsing: normalizeBrowsing(raw.browsing, base.browsing),
+    composer: normalizeComposer(raw.composer, base.composer)
   }
 
   cache = merged
@@ -178,7 +215,8 @@ export async function saveSettings(patch: Partial<AppSettings>): Promise<AppSett
   const next: AppSettings = {
     db: normalizeDb(patch.db, current.db),
     download: normalizeDownload(patch.download, current.download),
-    browsing: normalizeBrowsing(patch.browsing, current.browsing)
+    browsing: normalizeBrowsing(patch.browsing, current.browsing),
+    composer: normalizeComposer(patch.composer, current.composer)
   }
   cache = next
 
@@ -187,7 +225,8 @@ export async function saveSettings(patch: Partial<AppSettings>): Promise<AppSett
   const payload = {
     db: { ...next.db, password: encryptPassword(next.db.password) },
     download: next.download,
-    browsing: next.browsing
+    browsing: next.browsing,
+    composer: next.composer
   }
   const tmp = `${target}.tmp`
   await fs.writeFile(tmp, JSON.stringify(payload, null, 2), 'utf-8')
