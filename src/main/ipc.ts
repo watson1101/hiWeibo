@@ -11,6 +11,7 @@ import { promises as fs } from 'node:fs'
 import type { AppSettings, DbConfig, QuickSaveRequest, StartTaskResult, TaskConfig } from '../shared/types'
 import { applyCookieString, checkLogin, openLoginWindow, weiboSession } from './crawler/auth'
 import { fetchFeed, quickSave } from './crawler/feed'
+import { destroyPost, destroyPosts, fetchMyPosts, resetMineCache } from './crawler/mine'
 import { searchUsers } from './crawler/weibo'
 import { initDb, testDb } from './db'
 import { getSettings, saveSettings } from './store/settings'
@@ -60,13 +61,24 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
   // ---- 登录态 ----
   ipcMain.handle('auth:status', async () => checkLogin())
 
-  ipcMain.handle('auth:login', async () => openLoginWindow())
+  ipcMain.handle('auth:login', async () => {
+    const state = await openLoginWindow()
+    // 登录成功后必须是新账号的 UID 与 token，旧缓存必须作废
+    if (state.loggedIn) resetMineCache()
+    return state
+  })
 
-  ipcMain.handle('auth:cookie', async (_event, raw: string) => applyCookieString(raw))
+  ipcMain.handle('auth:cookie', async (_event, raw: string) => {
+    const state = await applyCookieString(raw)
+    if (state.loggedIn) resetMineCache()
+    return state
+  })
 
   ipcMain.handle('auth:logout', async () => {
     // 只清 Cookie，不动其它存储，避免把界面偏好一起清掉
     await weiboSession().clearStorageData({ storages: ['cookies'] })
+    // 退出后清掉自己的 UID 与 XSRF 缓存，否则下次登录会拿旧身份去删
+    resetMineCache()
     return { loggedIn: false, message: '已退出登录' }
   })
 
@@ -91,6 +103,25 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
     const url = String(req?.url ?? '').trim()
     if (!/^https?:\/\//i.test(url)) throw new Error('媒体地址不合法')
     return quickSave({ ...req, url })
+  })
+
+  // ---- 我的微博（列表 + 删除）----
+  ipcMain.handle('weibo:myPosts', async (_event, cursor?: string) => {
+    // cursor 是页码，统一按字符串透传，避免数字类型在不同进程间被做精度或类型转换
+    return fetchMyPosts(cursor ? String(cursor) : undefined)
+  })
+
+  ipcMain.handle('weibo:deletePost', async (_event, id: string) => destroyPost(String(id ?? '')))
+
+  ipcMain.handle('weibo:deletePosts', async (_event, ids: string[]) => {
+    const list = Array.isArray(ids) ? ids.map((id) => String(id)) : []
+    if (list.length === 0) throw new Error('没有要删除的微博')
+    // 上限保护：单次批量最多 100 条，避免一次点错就把账号整页删空
+    if (list.length > 100) throw new Error('单次最多批量删除 100 条')
+    return destroyPosts(list, (progress) => {
+      // 逐条进度推给界面，渲染层据此显示「已删 3 / 10」
+      getWindow()?.webContents.send('weibo:deleteProgress', progress)
+    })
   })
 
   // ---- 目录选择 ----

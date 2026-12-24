@@ -8,8 +8,11 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
   AppSettings,
+  BatchDeleteResult,
   DbConfig,
   DbTestResult,
+  DeletePostResult,
+  DeleteProgress,
   FeedKind,
   FeedPage,
   LoginState,
@@ -42,6 +45,22 @@ const api = {
     ipcRenderer.invoke('weibo:feed', kind, cursor),
   quickSave: (req: QuickSaveRequest): Promise<QuickSaveResult> =>
     ipcRenderer.invoke('weibo:quickSave', req),
+
+  // ---- 我的微博（列表 + 删除）----
+  fetchMyPosts: (cursor?: string): Promise<FeedPage> =>
+    ipcRenderer.invoke('weibo:myPosts', cursor),
+  deleteMyPost: (id: string): Promise<DeletePostResult> =>
+    ipcRenderer.invoke('weibo:deletePost', id),
+  deleteMyPosts: (ids: string[]): Promise<BatchDeleteResult> =>
+    ipcRenderer.invoke('weibo:deletePosts', ids),
+  /** 批量删除时逐条推送的进度，返回取消订阅函数 */
+  onDeleteProgress: (cb: (progress: DeleteProgress) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: DeleteProgress): void => cb(payload)
+    ipcRenderer.on('weibo:deleteProgress', handler)
+    return () => {
+      ipcRenderer.off('weibo:deleteProgress', handler)
+    }
+  },
 
   // ---- 数据库 ----
   testDb: (cfg: DbConfig): Promise<DbTestResult> => ipcRenderer.invoke('db:test', cfg),

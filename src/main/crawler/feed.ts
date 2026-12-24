@@ -44,8 +44,10 @@ function toHttps(url: string): string {
  *
  * 媒体回落规则与爬虫一致：自身没有媒体时才用 retweeted_status 的，
  * 同时把原博主昵称带上，界面显示「转发自 @xxx」。
+ *
+ * 导出给「我的微博」复用：列表结构与浏览页完全一致，避免两处各写一套解析。
  */
-function toFeedPost(mblog: Raw): FeedPost | null {
+export function toFeedPost(mblog: Raw): FeedPost | null {
   const id = String(mblog.idstr ?? mblog.id ?? '')
   if (!id) return null
 

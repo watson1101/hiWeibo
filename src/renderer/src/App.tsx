@@ -24,6 +24,7 @@ import type {
 import { BrowseView } from './components/BrowseView'
 import { LogPanel } from './components/LogPanel'
 import { LoginDialog } from './components/LoginDialog'
+import { MyWeiboView } from './components/MyWeiboView'
 import { SettingsDialog } from './components/SettingsDialog'
 import { TaskCard } from './components/TaskCard'
 import { UserSearchDialog } from './components/UserSearchDialog'
@@ -88,8 +89,8 @@ function cleanError(err: unknown): string {
 }
 
 export function App() {
-  /** 当前一级页面：浏览微博 / 微博爬虫（两者共用顶栏与左侧导航） */
-  const [page, setPage] = useState<'browse' | 'crawler'>('browse')
+  /** 当前一级页面：浏览微博 / 我的微博 / 微博爬虫（三者共用顶栏与左侧导航） */
+  const [page, setPage] = useState<'browse' | 'mine' | 'crawler'>('browse')
 
   // ---- 全局：设置与数据库状态 ----
   const [settings, setSettings] = useState<AppSettings | null>(null)
@@ -463,6 +464,13 @@ export function App() {
               浏览微博
             </button>
             <button
+              className={`nav-item ${page === 'mine' ? 'on' : ''}`}
+              onClick={() => setPage('mine')}
+            >
+              <span className="nav-dot" />
+              我的微博
+            </button>
+            <button
               className={`nav-item ${page === 'crawler' ? 'on' : ''}`}
               onClick={() => setPage('crawler')}
             >
@@ -636,6 +644,21 @@ export function App() {
             Cookie。默认每次请求随机间隔 500–1500ms，可在上方调整。
           </div>
             </>
+          ) : page === 'mine' ? (
+            <div className="side-tip">
+              <p className="section-title">我的微博说明</p>
+              <p>这里是你自己发布的微博，按发布时间倒序，滚到底自动加载更多。</p>
+              <p>
+                最左侧复选框勾选；鼠标悬停某条后按 <b>空格</b> 也能勾选或取消。
+              </p>
+              <p>
+                右键可删除该条；按 <b>Delete</b> 删除当前条（当前条已勾选时，删除全部勾选）。
+              </p>
+              <p>勾选后点右上角「批量删除」。所有删除都会二次确认。</p>
+              <p>删除逐条执行，每条之间随机间隔 0.5–1.5 秒，避免触发风控。</p>
+              <p>单击图片看原图、单击视频播放，按住 Alt 再点是快速保存。</p>
+              <p className="side-tip-warn">删除后无法恢复，请确认后再操作。</p>
+            </div>
           ) : (
             <div className="side-tip">
               <p className="section-title">浏览说明</p>
@@ -654,6 +677,8 @@ export function App() {
         <section className="content">
           {page === 'browse' ? (
             <BrowseView onNeedLogin={() => setLoginOpen(true)} />
+          ) : page === 'mine' ? (
+            <MyWeiboView onNeedLogin={() => setLoginOpen(true)} />
           ) : (
             <>
           {/* 任务列表：工具栏做多选/批量删除，卡片右键也有单条操作 */}

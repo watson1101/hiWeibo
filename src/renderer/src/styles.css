@@ -1255,3 +1255,144 @@ select {
   border-color: var(--accent);
   opacity: 1;
 }
+
+/* ---------- 我的微博：列表 + 勾选 + 删除 ---------- */
+
+/* 危险操作按钮：删除不可恢复，用红色明确提示 */
+.btn-danger {
+  background: #b4312b;
+  border-color: #c23b34;
+  color: #ffeceb;
+  font-weight: 600;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: #c93a33;
+  border-color: #d8443d;
+}
+
+.my-view {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+
+/* 顶部工具条：标题 + 已加载条数 + 删除进度 + 全选/批量删除/刷新 */
+.my-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 0 10px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 10px;
+  flex: 0 0 auto;
+}
+
+.my-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.my-toolbar .spacer {
+  flex: 1 1 auto;
+}
+
+.my-progress {
+  font-size: 12px;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 单条：左边复选框 + 右边原有卡片 */
+.my-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 6px 8px 6px 4px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.my-item:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+/* 已勾选：左侧高亮 + 底色，避免误删前看不清选了哪些 */
+.my-item.on {
+  background: rgba(240, 138, 0, 0.08);
+  border-color: rgba(240, 138, 0, 0.35);
+}
+
+/* 当前条目（点击或键盘作用对象） */
+.my-item.act {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.my-item .feed-card {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+}
+
+.my-check {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  margin-top: 14px;
+  accent-color: #f08a00;
+  cursor: pointer;
+}
+
+/* 确认弹窗里的待删条目摘要 */
+.my-confirm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.my-confirm-item {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.my-confirm-time {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.my-confirm-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.my-confirm-more {
+  font-size: 12px;
+  color: var(--muted);
+  padding-left: 8px;
+}
+
+.my-confirm-warn {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #e6a23c;
+}
+
+.side-tip-warn {
+  color: #e6a23c;
+}

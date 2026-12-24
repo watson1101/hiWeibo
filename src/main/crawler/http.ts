@@ -37,6 +37,12 @@ export interface RequestOptions {
   timeoutMs?: number
   signal?: AbortSignal
   retries?: number
+  /** HTTP 方法，默认 GET。删除微博这类写操作才用 POST */
+  method?: 'GET' | 'POST'
+  /** 请求体。写接口用 application/x-www-form-urlencoded 形式 */
+  body?: string
+  /** 接口专用请求头，例如删除接口要求的 X-XSRF-TOKEN */
+  extraHeaders?: Record<string, string>
 }
 
 /** 组装请求头：默认按移动端接口的形态发，调用方可用 extra 覆盖 */
@@ -83,7 +89,9 @@ export async function fetchText(url: string, opts: RequestOptions = {}): Promise
     try {
       const text = await gated(async () => {
         const res = await fetchImpl(url, {
-          headers: buildHeaders(opts),
+          method: opts.method ?? 'GET',
+          headers: buildHeaders(opts, opts.extraHeaders),
+          body: opts.body,
           signal: composeSignal(opts)
         })
         const body = await res.text()

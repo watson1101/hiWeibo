@@ -189,6 +189,31 @@ export interface FeedPage {
   hasMore: boolean
 }
 
+/** 删除单条微博的结果 */
+export interface DeletePostResult {
+  id: string
+  ok: boolean
+  error?: string
+}
+
+/** 批量删除时逐条推送的进度 */
+export interface DeleteProgress {
+  done: number
+  total: number
+  id: string
+  ok: boolean
+  error?: string
+}
+
+/** 批量删除汇总 */
+export interface BatchDeleteResult {
+  total: number
+  deleted: number
+  failed: DeletePostResult[]
+  /** 是否因登录失效或风控而提前中止 */
+  aborted: boolean
+}
+
 /** Alt+左键快速保存的请求 */
 export interface QuickSaveRequest {
   url: string
@@ -237,5 +262,13 @@ export interface HiWeiboApi {
   fetchFeed(kind: FeedKind, cursor?: string): Promise<FeedPage>
   /** Alt+左键：把单个媒体存到「快速保存」目录 */
   quickSave(req: QuickSaveRequest): Promise<QuickSaveResult>
+  /** 拉一页「我的微博」；cursor 为空表示第一页 */
+  fetchMyPosts(cursor?: string): Promise<FeedPage>
+  /** 删除一条自己的微博 */
+  deleteMyPost(id: string): Promise<DeletePostResult>
+  /** 批量删除（主进程逐条执行，每条之间有随机间隔） */
+  deleteMyPosts(ids: string[]): Promise<BatchDeleteResult>
+  /** 订阅批量删除的逐条进度，返回取消订阅函数 */
+  onDeleteProgress(cb: (progress: DeleteProgress) => void): () => void
   onTaskEvent(cb: (event: TaskEvent) => void): () => void
 }
