@@ -6,3 +6,6 @@ dist-electron/
 *.log
 .DS_Store
 .env
+
+# 本地长期记忆 / 给 agent 的项目上下文，仅本机使用，不进入仓库
+agent.md

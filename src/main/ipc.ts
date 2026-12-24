@@ -141,4 +141,20 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
     // 只放行 http(s)，防止渲染层传入 file:// 或自定义协议触发本机程序
     if (/^https?:\/\//i.test(String(url))) await shell.openExternal(String(url))
   })
+
+  // ---- 窗口全屏（媒体浮层双击图片时使用）----
+  // 用 BrowserWindow.setFullScreen 走系统级全屏，比渲染层的 HTML5 requestFullscreen 更贴合
+  // Electron 的窗口行为（不改变窗口尺寸属性、退出后布局能原样恢复）。
+  // 返回真实状态而不是入参，渲染层据此同步 UI，避免「以为进了全屏其实没进」。
+  ipcMain.handle('window:setFullscreen', (event, on: boolean): boolean => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    if (!win) return false
+    win.setFullScreen(Boolean(on))
+    return win.isFullScreen()
+  })
+
+  ipcMain.handle('window:isFullscreen', (event): boolean => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    return Boolean(win?.isFullScreen())
+  })
 }

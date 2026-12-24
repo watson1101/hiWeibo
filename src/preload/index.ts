@@ -58,6 +58,10 @@ const api = {
   openPath: (path: string): Promise<void> => ipcRenderer.invoke('shell:openPath', path),
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('app:openExternal', url),
 
+  // ---- 窗口全屏（媒体浮层双击图片）----
+  setFullscreen: (on: boolean): Promise<boolean> => ipcRenderer.invoke('window:setFullscreen', on),
+  isFullscreen: (): Promise<boolean> => ipcRenderer.invoke('window:isFullscreen'),
+
   /**
    * 订阅任务事件。
    * 返回取消订阅函数：组件卸载时必须调用，否则热更新或重复挂载会导致同一个事件被处理多次。

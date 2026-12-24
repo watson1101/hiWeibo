@@ -229,6 +229,10 @@ export interface HiWeiboApi {
   stopTask(taskId: string): Promise<void>
   openPath(path: string): Promise<void>
   openExternal(url: string): Promise<void>
+  /** 让当前窗口进入 / 退出系统全屏，返回设置后的实际状态（图片双击全屏用） */
+  setFullscreen(on: boolean): Promise<boolean>
+  /** 查询当前窗口是否处于系统全屏 */
+  isFullscreen(): Promise<boolean>
   /** 拉取一页信息流；cursor 为空表示第一页 */
   fetchFeed(kind: FeedKind, cursor?: string): Promise<FeedPage>
   /** Alt+左键：把单个媒体存到「快速保存」目录 */
